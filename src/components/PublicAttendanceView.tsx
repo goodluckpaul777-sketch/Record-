@@ -18,6 +18,7 @@ import {
   getRecord,
 } from '../utils/calculations';
 import type { ConnectionState } from '../hooks/useAttendance';
+import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 
 interface PublicAttendanceViewProps {
   state: AttendanceState;
@@ -155,152 +156,172 @@ export function PublicAttendanceView({
 
   return (
     <div className="space-y-6">
-      {/* Simple Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span>{state.programName}</span>
-            <span aria-hidden="true">·</span>
-            <span
-              className={
-                connection === 'live'
-                  ? 'text-emerald-700 font-medium'
-                  : 'text-amber-700 font-medium'
-              }
-            >
-              {connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
-            </span>
-            {viewers > 1 && (
-              <>
+      {/* Framed Opening Header with Record Secure Logo Background */}
+      <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        {/* Background logo spanning from Friday Training Program heading down to code entry */}
+        <div className="absolute inset-0 pointer-events-none select-none overflow-hidden" aria-hidden="true">
+          <img
+            src={COMPANY_LOGO_URL}
+            alt=""
+            className="w-full h-full object-cover sm:object-contain object-center opacity-[0.28] mix-blend-multiply scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-white/40 via-white/25 to-white/55" />
+        </div>
+
+        <div className="relative z-10 p-5 sm:p-7 space-y-5">
+          {/* Page Header */}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 font-medium">
+                <span>{COMPANY_NAME}</span>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{viewers} viewing</span>
-              </>
-            )}
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            {activeSession.title}
-          </h1>
-          <p className="text-sm text-slate-600 tabular-nums">
-            {formatDateWithDay(activeSession.date)} · {activeSession.startTime}–{activeSession.endTime} ·{' '}
-            {activeSession.location}
-          </p>
-        </div>
-
-        {state.sessions.length > 1 && (
-          <select
-            aria-label="Choose training day"
-            value={activeSession.id}
-            onChange={(e) => {
-              setAbsentForId(null);
-              setCodeError(null);
-              setFeedback(null);
-              onSelectSession(e.target.value);
-            }}
-            className="h-10 px-3 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[240px]"
-          >
-            {state.sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title} {s.locked ? '(Closed)' : '(Open)'}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {/* Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
-        <div className="p-4 sm:p-5">
-          <div className="text-xs font-medium text-slate-500">Attendance</div>
-          <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-slate-900 tabular-nums">
-            {formatPercent(stats.attendancePercent)}
-          </div>
-        </div>
-        <div className="p-4 sm:p-5">
-          <div className="text-xs font-medium text-slate-500">Present</div>
-          <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-emerald-700 tabular-nums">
-            {stats.present}
-          </div>
-        </div>
-        <div className="p-4 sm:p-5">
-          <div className="text-xs font-medium text-slate-500">Absent</div>
-          <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-red-700 tabular-nums">
-            {stats.absent}
-          </div>
-        </div>
-        <div className="p-4 sm:p-5">
-          <div className="text-xs font-medium text-slate-500">Not marked</div>
-          <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-slate-600 tabular-nums">
-            {stats.unmarked}
-          </div>
-        </div>
-      </div>
-
-      {/* Simple Code Gate / Open Status */}
-      {activeSession.locked ? (
-        <div className="p-4 sm:p-5 bg-slate-100 border border-slate-200 rounded-xl flex items-center gap-3 text-sm text-slate-700">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
-          <span>
-            Registration for <strong>{activeSession.title}</strong> is closed. You can view who was present and absent below.
-          </span>
-        </div>
-      ) : !verifiedCode ? (
-        <form
-          onSubmit={handleUnlock}
-          className="bg-white border border-teal-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
-        >
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
-              <span>Enter today&apos;s training code to mark attendance</span>
-            </div>
-            <p className="text-xs text-slate-600">
-              Ask your Admin for the code shared in the group, then tap Present or Absent next to your name.
-            </p>
-            {codeError && (
-              <p role="alert" className="text-xs font-medium text-red-700 pt-1">
-                {codeError}
+                <span>{state.programName}</span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    connection === 'live'
+                      ? 'text-emerald-700 font-semibold'
+                      : 'text-amber-700 font-semibold'
+                  }
+                >
+                  {connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
+                </span>
+                {viewers > 1 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{viewers} viewing</span>
+                  </>
+                )}
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                {activeSession.title}
+              </h1>
+              <p className="text-sm text-slate-700 tabular-nums font-medium">
+                {formatDateWithDay(activeSession.date)} · {activeSession.startTime}–{activeSession.endTime} ·{' '}
+                {activeSession.location}
               </p>
+              <p className="pt-1 text-sm italic text-slate-700 max-w-2xl">
+                Punctuality builds trust and excellence—arriving on time shows respect for yourself and sets the pace for the whole team.
+              </p>
+            </div>
+
+            {state.sessions.length > 1 && (
+              <select
+                aria-label="Choose training day"
+                value={activeSession.id}
+                onChange={(e) => {
+                  setAbsentForId(null);
+                  setCodeError(null);
+                  setFeedback(null);
+                  onSelectSession(e.target.value);
+                }}
+                className="h-10 px-3 text-sm font-medium bg-white/95 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[240px] shrink-0"
+              >
+                {state.sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} {s.locked ? '(Closed)' : '(Open)'}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-            <input
-              type="text"
-              value={codeInput}
-              onChange={(e) => {
-                setCodeInput(e.target.value);
-                setCodeError(null);
-              }}
-              placeholder="FRI-20261204-XXXX"
-              aria-label="Training code"
-              autoComplete="one-time-code"
-              className="h-11 px-3.5 text-sm font-mono uppercase bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-teal-700 w-full sm:w-52"
-            />
-            <button
-              type="submit"
-              disabled={verifying || !codeInput.trim()}
-              className="h-11 px-5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
+
+          {/* Summary Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 bg-white/85 backdrop-blur-[2px] border border-slate-200/90 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
+            <div className="p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">Attendance</div>
+              <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-slate-900 tabular-nums">
+                {formatPercent(stats.attendancePercent)}
+              </div>
+            </div>
+            <div className="p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">Present</div>
+              <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-emerald-700 tabular-nums">
+                {stats.present}
+              </div>
+            </div>
+            <div className="p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">Absent</div>
+              <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-red-700 tabular-nums">
+                {stats.absent}
+              </div>
+            </div>
+            <div className="p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">Not marked</div>
+              <div className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-slate-600 tabular-nums">
+                {stats.unmarked}
+              </div>
+            </div>
+          </div>
+
+          {/* Simple Code Gate / Open Status */}
+          {activeSession.locked ? (
+            <div className="p-4 sm:p-5 bg-slate-100/90 backdrop-blur-[2px] border border-slate-200 rounded-xl flex items-center gap-3 text-sm text-slate-700">
+              <Lock className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+              <span>
+                Registration for <strong>{activeSession.title}</strong> is closed. You can view who was present and absent below.
+              </span>
+            </div>
+          ) : !verifiedCode ? (
+            <form
+              onSubmit={handleUnlock}
+              className="bg-white/92 backdrop-blur-[2px] border border-teal-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
             >
-              {verifying ? 'Checking...' : 'Open register'}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div className="px-4 py-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm text-emerald-900">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-            <span className="font-medium">
-              Code accepted — tap Present or Absent next to your name below.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onClearVerifiedCode(activeSession.id)}
-            className="text-xs font-medium text-emerald-800 underline hover:text-emerald-950 whitespace-nowrap cursor-pointer"
-          >
-            Lock code
-          </button>
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                  <span>Enter today&apos;s training code to mark attendance</span>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Ask your Admin for the code shared in the group, then tap Present or Absent next to your name.
+                </p>
+                {codeError && (
+                  <p role="alert" className="text-xs font-medium text-red-700 pt-1">
+                    {codeError}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                <input
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => {
+                    setCodeInput(e.target.value);
+                    setCodeError(null);
+                  }}
+                  placeholder="FRI-20261204-XXXX"
+                  aria-label="Training code"
+                  autoComplete="one-time-code"
+                  className="h-11 px-3.5 text-sm font-mono uppercase bg-slate-50 border border-slate-300 rounded-lg text-slate-900 placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-teal-700 w-full sm:w-52"
+                />
+                <button
+                  type="submit"
+                  disabled={verifying || !codeInput.trim()}
+                  className="h-11 px-5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  {verifying ? 'Checking...' : 'Open register'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="px-4 py-3.5 bg-emerald-50/95 backdrop-blur-[2px] border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm text-emerald-900">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                <span className="font-medium">
+                  Code accepted — tap Present or Absent next to your name below.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onClearVerifiedCode(activeSession.id)}
+                className="text-xs font-medium text-emerald-800 underline hover:text-emerald-950 whitespace-nowrap cursor-pointer"
+              >
+                Lock code
+              </button>
+            </div>
+          )}
         </div>
-      )}
+      </section>
 
       {feedback && (
         <div

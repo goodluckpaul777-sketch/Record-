@@ -9,6 +9,7 @@ import { ShareModal } from './components/ShareModal';
 import { SessionFormModal } from './components/SessionFormModal';
 import { SelfCheckInView } from './components/SelfCheckInView';
 import { LiveVideoView } from './components/LiveVideoView';
+import { COMPANY_LOGO_URL, COMPANY_NAME } from './lib/brand';
 
 function readInitialQueryParams(): {
   sessionId: string | null;
@@ -98,7 +99,11 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
         <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center">
-          <span className="font-display text-lg font-bold text-slate-900">RollCall</span>
+          <img
+            src={COMPANY_LOGO_URL}
+            alt={COMPANY_NAME}
+            className="h-10 w-auto object-contain mix-blend-multiply"
+          />
         </header>
         <main className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
           <div className="h-8 w-64 bg-slate-200/70 rounded-md animate-pulse" />
@@ -263,7 +268,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white no-print">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>
-            {state.programName} · {state.cohort}
+            {COMPANY_NAME} · {state.programName} · {state.cohort}
           </span>
           <span>
             {state.students.length} members · Updated{' '}

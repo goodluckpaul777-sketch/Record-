@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { ArrowLeft, Check, Clock, Search, ShieldCheck, X } from 'lucide-react';
+import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 import {
   ABSENCE_REASON_PRESETS,
   type AttendanceState,
@@ -138,9 +139,11 @@ export function SelfCheckInView({
     <div className="min-h-screen bg-slate-50">
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <span className="font-display text-base font-bold text-slate-900 whitespace-nowrap">
-            RollCall
-          </span>
+          <img
+            src={COMPANY_LOGO_URL}
+            alt={COMPANY_NAME}
+            className="h-9 w-auto object-contain mix-blend-multiply"
+          />
           <button
             type="button"
             onClick={onExit}

@@ -1,5 +1,6 @@
 import type { NavView } from '../types/attendance';
 import { Lock, Share2 } from 'lucide-react';
+import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 
 interface TopBarProps {
   activeView: NavView;
@@ -17,13 +18,18 @@ const NAV_ITEMS: { id: NavView; label: string }[] = [
 export function TopBar({ activeView, onNavigate, isAdmin, onOpenShare }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 no-print">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-6">
         <button
           type="button"
           onClick={() => onNavigate('attendance')}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 rounded"
+          aria-label={COMPANY_NAME}
+          className="inline-flex items-center shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 rounded"
         >
-          RollCall
+          <img
+            src={COMPANY_LOGO_URL}
+            alt={COMPANY_NAME}
+            className="h-10 sm:h-11 w-auto max-w-[180px] object-contain mix-blend-multiply"
+          />
         </button>
 
         <nav className="flex items-center gap-6 sm:gap-8" aria-label="Primary navigation">

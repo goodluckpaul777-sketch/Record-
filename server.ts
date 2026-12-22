@@ -1434,11 +1434,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`RollCall server listening on http://localhost:${PORT}`);
+    console.log(`Record Secure server listening on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start RollCall server:', err);
+  console.error('Failed to start Record Secure server:', err);
   process.exit(1);
 });

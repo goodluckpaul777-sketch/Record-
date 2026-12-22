@@ -39,6 +39,7 @@ import { LiveRollCallView } from './LiveRollCallView';
 import { AbsenteesView } from './AbsenteesView';
 import { SessionsView } from './SessionsView';
 import { GoogleMeetCard } from './GoogleMeetCard';
+import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 
 interface AdminPortalViewProps {
   state: AttendanceState;
@@ -238,7 +239,12 @@ export function AdminPortalView({
           onSubmit={handleSetup}
           className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5"
         >
-          <div className="space-y-1.5">
+          <div className="space-y-2">
+            <img
+              src={COMPANY_LOGO_URL}
+              alt={COMPANY_NAME}
+              className="h-14 w-auto object-contain mix-blend-multiply mb-1"
+            />
             <div className="inline-flex items-center gap-2 text-teal-700 font-medium text-sm">
               <ShieldCheck className="w-4 h-4" />
               <span>Admin Portal setup</span>
@@ -321,7 +327,12 @@ export function AdminPortalView({
           onSubmit={handleLogin}
           className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5"
         >
-          <div className="space-y-1.5">
+          <div className="space-y-2">
+            <img
+              src={COMPANY_LOGO_URL}
+              alt={COMPANY_NAME}
+              className="h-14 w-auto object-contain mix-blend-multiply mb-1"
+            />
             <div className="inline-flex items-center gap-2 text-teal-700 font-medium text-sm">
               <KeyRound className="w-4 h-4" />
               <span>Admin access required</span>
