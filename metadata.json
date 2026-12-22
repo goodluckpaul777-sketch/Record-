@@ -1,0 +1,6 @@
+{
+  "name": "RollCall",
+  "description": "Real-time training attendance roster with absentee tracking, per-session attendance percentages, and easy link/QR sharing.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

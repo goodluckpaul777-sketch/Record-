@@ -1,0 +1,271 @@
+{
+  "programName": "Operations Training Program",
+  "cohort": "Cohort 2026",
+  "students": [
+    {
+      "id": "stu-01",
+      "name": "Amara Okafor",
+      "role": "Group A",
+      "email": "amara.okafor@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-02",
+      "name": "Daniel Mensah",
+      "role": "Group A",
+      "email": "daniel.mensah@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-03",
+      "name": "Sofia Martinez",
+      "role": "Group A",
+      "email": "sofia.martinez@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-04",
+      "name": "Liam Patel",
+      "role": "Group B",
+      "email": "liam.patel@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-05",
+      "name": "Chinedu Nwosu",
+      "role": "Group B",
+      "email": "chinedu.nwosu@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-06",
+      "name": "Hannah Kim",
+      "role": "Group B",
+      "email": "hannah.kim@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-07",
+      "name": "Mateus Silva",
+      "role": "Group C",
+      "email": "mateus.silva@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-08",
+      "name": "Zainab Hassan",
+      "role": "Group C",
+      "email": "zainab.hassan@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-09",
+      "name": "Noah Lindqvist",
+      "role": "Group C",
+      "email": "noah.lindqvist@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    },
+    {
+      "id": "stu-10",
+      "name": "Priya Nair",
+      "role": "Group A",
+      "email": "priya.nair@training.local",
+      "joinedAt": "2026-12-08T09:00:00.000Z"
+    }
+  ],
+  "sessions": [
+    {
+      "id": "ses-01",
+      "title": "Session 1: Orientation & Safety",
+      "date": "2026-12-18",
+      "startTime": "09:00",
+      "endTime": "11:30",
+      "location": "Room 204",
+      "instructor": "David Adeyemi",
+      "locked": true,
+      "records": {
+        "stu-01": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:52:00.000Z",
+          "note": ""
+        },
+        "stu-02": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:55:00.000Z",
+          "note": ""
+        },
+        "stu-03": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:58:00.000Z",
+          "note": ""
+        },
+        "stu-04": {
+          "status": "present",
+          "timestamp": "2026-12-18T09:02:00.000Z",
+          "note": ""
+        },
+        "stu-05": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:49:00.000Z",
+          "note": ""
+        },
+        "stu-06": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:56:00.000Z",
+          "note": ""
+        },
+        "stu-07": {
+          "status": "absent",
+          "timestamp": "2026-12-22T04:54:37.224Z",
+          "note": "Travel delay reported"
+        },
+        "stu-08": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:51:00.000Z",
+          "note": ""
+        },
+        "stu-09": {
+          "status": "present",
+          "timestamp": "2026-12-18T09:04:00.000Z",
+          "note": ""
+        },
+        "stu-10": {
+          "status": "present",
+          "timestamp": "2026-12-18T08:54:00.000Z",
+          "note": ""
+        }
+      },
+      "accessCode": "844048",
+      "requireAccessCode": true
+    },
+    {
+      "id": "ses-02",
+      "title": "Session 2: Core Methods Workshop",
+      "date": "2026-12-20",
+      "startTime": "09:00",
+      "endTime": "12:00",
+      "location": "Training Hall B",
+      "instructor": "David Adeyemi",
+      "locked": true,
+      "records": {
+        "stu-01": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:50:00.000Z",
+          "note": ""
+        },
+        "stu-02": {
+          "status": "absent",
+          "timestamp": "2026-12-20T09:12:00.000Z",
+          "note": "Medical appointment"
+        },
+        "stu-03": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:57:00.000Z",
+          "note": ""
+        },
+        "stu-04": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:59:00.000Z",
+          "note": ""
+        },
+        "stu-05": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:47:00.000Z",
+          "note": ""
+        },
+        "stu-06": {
+          "status": "present",
+          "timestamp": "2026-12-20T09:01:00.000Z",
+          "note": ""
+        },
+        "stu-07": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:53:00.000Z",
+          "note": ""
+        },
+        "stu-08": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:58:00.000Z",
+          "note": ""
+        },
+        "stu-09": {
+          "status": "absent",
+          "timestamp": "2026-12-20T09:20:00.000Z",
+          "note": "No prior notice"
+        },
+        "stu-10": {
+          "status": "present",
+          "timestamp": "2026-12-20T08:54:00.000Z",
+          "note": ""
+        }
+      },
+      "accessCode": "960295",
+      "requireAccessCode": true
+    },
+    {
+      "id": "ses-03",
+      "title": "Session 3: Live Practical Training",
+      "date": "2026-12-22",
+      "startTime": "09:00",
+      "endTime": "12:30",
+      "location": "Training Hall B",
+      "instructor": "David Adeyemi",
+      "locked": false,
+      "records": {
+        "stu-01": {
+          "status": "present",
+          "timestamp": "2026-12-22T04:44:42.237Z",
+          "note": ""
+        },
+        "stu-02": {
+          "status": "present",
+          "timestamp": "2026-12-22T08:54:00.000Z",
+          "note": ""
+        },
+        "stu-03": {
+          "status": "present",
+          "timestamp": "2026-12-22T08:56:00.000Z",
+          "note": ""
+        },
+        "stu-04": {
+          "status": "present",
+          "timestamp": "2026-12-22T04:44:43.837Z",
+          "note": "Out sick today"
+        },
+        "stu-05": {
+          "status": "present",
+          "timestamp": "2026-12-22T08:48:00.000Z",
+          "note": ""
+        },
+        "stu-06": {
+          "status": "present",
+          "timestamp": "2026-12-22T08:59:00.000Z",
+          "note": ""
+        },
+        "stu-07": {
+          "status": "present",
+          "timestamp": "2026-12-22T04:44:45.576Z",
+          "note": "Unexcused"
+        },
+        "stu-08": {
+          "status": "present",
+          "timestamp": "2026-12-22T09:03:00.000Z",
+          "note": ""
+        },
+        "stu-09": {
+          "status": "present",
+          "timestamp": "2026-12-22T04:46:55.652Z",
+          "note": ""
+        },
+        "stu-10": {
+          "status": "present",
+          "timestamp": "2026-12-22T04:46:57.185Z",
+          "note": ""
+        }
+      },
+      "accessCode": "561632",
+      "requireAccessCode": true
+    }
+  ],
+  "updatedAt": "2026-12-22T05:04:17.119Z"
+}
