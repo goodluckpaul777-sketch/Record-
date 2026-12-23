@@ -1,8 +1,16 @@
+import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  isSupabaseConfigured,
+  loadAdminCredsFromSupabase,
+  loadStateFromSupabase,
+  syncAdminCredsToSupabase,
+  syncStateToSupabase,
+} from './server/supabaseStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -109,6 +117,9 @@ function saveAdminCreds(creds: AdminCredentials): void {
   const tmpFile = `${ADMIN_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(creds, null, 2), 'utf-8');
   fs.renameSync(tmpFile, ADMIN_FILE);
+  if (isSupabaseConfigured()) {
+    void syncAdminCredsToSupabase(creds);
+  }
 }
 
 let adminCreds: AdminCredentials | null = loadAdminCreds();
@@ -343,76 +354,6 @@ function buildSeedState(): AttendanceState {
     return out;
   };
 
-  const samplePresets: Array<{
-    locked: boolean;
-    entries: Record<string, { status: AttendanceStatus; h?: number; m?: number; note?: string }>;
-  }> = [
-    {
-      locked: true,
-      entries: {
-        'stu-01': { status: 'present' as AttendanceStatus, h: 8, m: 52 },
-        'stu-02': { status: 'present' as AttendanceStatus, h: 8, m: 55 },
-        'stu-03': { status: 'present' as AttendanceStatus, h: 8, m: 58 },
-        'stu-04': { status: 'present' as AttendanceStatus, h: 9, m: 2 },
-        'stu-05': { status: 'present' as AttendanceStatus, h: 8, m: 49 },
-        'stu-06': { status: 'present' as AttendanceStatus, h: 8, m: 56 },
-        'stu-07': { status: 'absent' as AttendanceStatus, h: 9, m: 15, note: 'Travel delay' },
-        'stu-08': { status: 'present' as AttendanceStatus, h: 8, m: 51 },
-        'stu-09': { status: 'present' as AttendanceStatus, h: 9, m: 4 },
-        'stu-10': { status: 'present' as AttendanceStatus, h: 8, m: 54 },
-      },
-    },
-    {
-      locked: true,
-      entries: {
-        'stu-01': { status: 'present' as AttendanceStatus, h: 8, m: 50 },
-        'stu-02': { status: 'absent' as AttendanceStatus, h: 9, m: 12, note: 'Sick / Medical' },
-        'stu-03': { status: 'present' as AttendanceStatus, h: 8, m: 57 },
-        'stu-04': { status: 'present' as AttendanceStatus, h: 8, m: 59 },
-        'stu-05': { status: 'present' as AttendanceStatus, h: 8, m: 47 },
-        'stu-06': { status: 'present' as AttendanceStatus, h: 9, m: 1 },
-        'stu-07': { status: 'present' as AttendanceStatus, h: 8, m: 53 },
-        'stu-08': { status: 'present' as AttendanceStatus, h: 8, m: 58 },
-        'stu-09': { status: 'absent' as AttendanceStatus, h: 9, m: 20, note: 'No prior notice' },
-        'stu-10': { status: 'present' as AttendanceStatus, h: 8, m: 54 },
-      },
-    },
-    {
-      locked: true,
-      entries: {
-        'stu-01': { status: 'present' as AttendanceStatus, h: 8, m: 51 },
-        'stu-02': { status: 'present' as AttendanceStatus, h: 8, m: 54 },
-        'stu-03': { status: 'present' as AttendanceStatus, h: 8, m: 56 },
-        'stu-04': { status: 'absent' as AttendanceStatus, h: 9, m: 10, note: 'Sick / Medical' },
-        'stu-05': { status: 'present' as AttendanceStatus, h: 8, m: 48 },
-        'stu-06': { status: 'present' as AttendanceStatus, h: 8, m: 59 },
-        'stu-07': { status: 'absent' as AttendanceStatus, h: 9, m: 18, note: 'Work conflict' },
-        'stu-08': { status: 'present' as AttendanceStatus, h: 9, m: 3 },
-        'stu-09': { status: 'present' as AttendanceStatus, h: 8, m: 57 },
-        'stu-10': { status: 'present' as AttendanceStatus, h: 9, m: 0 },
-      },
-    },
-    {
-      locked: false,
-      entries: {
-        'stu-01': { status: 'present' as AttendanceStatus, h: 8, m: 53 },
-        'stu-02': { status: 'present' as AttendanceStatus, h: 8, m: 56 },
-        'stu-03': { status: 'present' as AttendanceStatus, h: 9, m: 1 },
-        'stu-04': { status: 'present' as AttendanceStatus, h: 8, m: 59 },
-        'stu-05': { status: 'present' as AttendanceStatus, h: 8, m: 49 },
-        'stu-06': { status: 'absent' as AttendanceStatus, h: 9, m: 14, note: 'Family emergency' },
-        'stu-07': { status: 'present' as AttendanceStatus, h: 8, m: 57 },
-        'stu-08': { status: 'absent' as AttendanceStatus, h: 9, m: 21, note: 'Travel delay' },
-        'stu-09': { status: 'unmarked' as AttendanceStatus },
-        'stu-10': { status: 'unmarked' as AttendanceStatus },
-      },
-    },
-    {
-      locked: false,
-      entries: {},
-    },
-  ];
-
   // Leave every attendance record unmarked until marked online with the weekly training code
   const sessions: TrainingSession[] = fridays.map((fri) => ({
     id: `week-${fri.date}`,
@@ -502,7 +443,19 @@ function loadState(): AttendanceState {
   return seed;
 }
 
-function saveState(next: AttendanceState): void {
+let supabaseWriteQueue: Promise<unknown> = Promise.resolve();
+
+function queueSupabaseStateSync(snapshot: AttendanceState): void {
+  if (!isSupabaseConfigured()) return;
+  const cloned = JSON.parse(JSON.stringify(snapshot)) as AttendanceState;
+  supabaseWriteQueue = supabaseWriteQueue
+    .then(() => syncStateToSupabase(cloned))
+    .catch((err) => {
+      console.warn('Supabase background sync error:', err);
+    });
+}
+
+function saveState(next: AttendanceState, syncRemote = true): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmpFile = `${DATA_FILE}.tmp`;
@@ -510,6 +463,9 @@ function saveState(next: AttendanceState): void {
     fs.renameSync(tmpFile, DATA_FILE);
   } catch (err) {
     console.error('Failed to persist attendance state to disk:', err);
+  }
+  if (syncRemote) {
+    queueSupabaseStateSync(next);
   }
 }
 
@@ -961,7 +917,7 @@ app.patch('/api/sessions/:sessionId', requireAdmin, (req: Request, res: Response
     session.requireAccessCode = req.body.requireAccessCode;
   }
   if (req.body?.accessCode !== undefined) {
-    const code = sanitizeString(req.body.accessCode, 12).replace(/\s+/g, '');
+    const code = sanitizeString(req.body.accessCode, 40).replace(/\s+/g, '');
     if (code.length < 4) {
       res.status(400).json({ error: 'Check-in code must be at least 4 characters.' });
       return;
@@ -1417,7 +1373,38 @@ app.post('/api/video/hand', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+async function hydrateFromSupabase(): Promise<void> {
+  if (!isSupabaseConfigured()) {
+    console.log('Supabase not configured yet — using local file storage until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set.');
+    return;
+  }
+
+  const hasEnvPin = Boolean(process.env.ADMIN_PASSCODE?.trim() && process.env.ADMIN_PASSCODE.trim().length >= 4);
+  if (!hasEnvPin) {
+    const remoteCreds = await loadAdminCredsFromSupabase();
+    if (remoteCreds) {
+      adminCreds = remoteCreds;
+    } else if (adminCreds) {
+      await syncAdminCredsToSupabase(adminCreds);
+    }
+  }
+
+  const remote = await loadStateFromSupabase();
+  if (remote.state) {
+    state = remote.state;
+    saveState(state, false);
+    console.log('Loaded Record Secure attendance data from Supabase.');
+  } else if (remote.ready) {
+    const ok = await syncStateToSupabase(state);
+    if (ok) {
+      console.log('Initialized empty Supabase tables with Record Secure attendance data.');
+    }
+  }
+}
+
 async function startServer() {
+  await hydrateFromSupabase();
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
