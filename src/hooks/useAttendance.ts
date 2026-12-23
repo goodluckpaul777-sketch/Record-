@@ -34,6 +34,7 @@ export function useAttendance() {
   const [viewers, setViewers] = useState<number>(1);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
   // Admin token and verified weekly codes live strictly in React memory
@@ -63,10 +64,43 @@ export function useAttendance() {
 
   const applyState = useCallback((next: AttendanceState) => {
     setState(next);
+    setLoadError(null);
     try {
       localStorage.setItem(BACKUP_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage quota errors
+    }
+  }, []);
+
+  const fetchInitialState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (!res.ok) {
+        throw new Error('Unable to load attendance data from the server.');
+      }
+      const data = (await res.json()) as ApiPayload;
+      if (!mountedRef.current || !data.state) return;
+      setState((curr) => curr ?? data.state ?? null);
+      setLoadError(null);
+      if (typeof data.viewers === 'number') setViewers(data.viewers);
+    } catch {
+      if (!mountedRef.current) return;
+      try {
+        const cached = localStorage.getItem(BACKUP_KEY);
+        if (cached) {
+          setState((curr) => curr ?? (JSON.parse(cached) as AttendanceState));
+          setLoadError(null);
+          return;
+        }
+      } catch {
+        // No cached copy available
+      }
+      setState((curr) => {
+        if (!curr) {
+          setLoadError('Unable to reach the attendance service. Please try again in a moment.');
+        }
+        return curr;
+      });
     }
   }, []);
 
@@ -150,30 +184,18 @@ export function useAttendance() {
 
     connect();
 
-    fetch('/api/state')
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Failed to load'))))
-      .then((data: ApiPayload) => {
-        if (!mountedRef.current || !data.state) return;
-        setState((curr) => curr ?? data.state ?? null);
-        if (typeof data.viewers === 'number') setViewers(data.viewers);
-      })
-      .catch(() => {
-        if (!mountedRef.current) return;
-        try {
-          const cached = localStorage.getItem(BACKUP_KEY);
-          if (cached) {
-            setState((curr) => curr ?? (JSON.parse(cached) as AttendanceState));
-          }
-        } catch {
-          // No cached copy available
-        }
-      });
+    void fetchInitialState();
 
     return () => {
       mountedRef.current = false;
       source?.close();
     };
-  }, [applyState]);
+  }, [applyState, fetchInitialState]);
+
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    void fetchInitialState();
+  }, [fetchInitialState]);
 
   const mutate = useCallback(
     async (
@@ -648,6 +670,8 @@ export function useAttendance() {
     viewers,
     connection,
     error,
+    loadError,
+    retryLoad,
     pendingKey,
     clearError,
     // Admin & verified code state

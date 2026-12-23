@@ -35,6 +35,8 @@ export default function App() {
     viewers,
     connection,
     error,
+    loadError,
+    retryLoad,
     clearError,
     adminConfigured,
     isAdmin,
@@ -106,9 +108,32 @@ export default function App() {
           />
         </header>
         <main className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
-          <div className="h-8 w-64 bg-slate-200/70 rounded-md animate-pulse" />
-          <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
-          <div className="h-80 bg-white border border-slate-200 rounded-xl animate-pulse" />
+          {loadError ? (
+            <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 text-center space-y-4">
+              <div className="mx-auto w-10 h-10 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center">
+                <AlertCircle className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="font-display text-lg font-bold text-slate-900">
+                  Couldn&apos;t load Record Secure
+                </h1>
+                <p className="text-sm text-slate-600 leading-relaxed">{loadError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={retryLoad}
+                className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="h-8 w-64 bg-slate-200/70 rounded-md animate-pulse" />
+              <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-80 bg-white border border-slate-200 rounded-xl animate-pulse" />
+            </>
+          )}
         </main>
       </div>
     );
