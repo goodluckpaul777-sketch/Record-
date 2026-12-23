@@ -12,6 +12,7 @@ import {
   formatDateWithDay,
   formatPercent,
   formatRegisterDateTime,
+  getActiveStudents,
   getRecord,
   toDatetimeLocalValue,
 } from '../utils/calculations';
@@ -61,18 +62,19 @@ export function SelfCheckInView({
     reason?: string;
   } | null>(null);
 
-  const studentIds = useMemo(() => state.students.map((s) => s.id), [state.students]);
+  const activeStudents = useMemo(() => getActiveStudents(state.students), [state.students]);
+  const studentIds = useMemo(() => activeStudents.map((s) => s.id), [activeStudents]);
   const stats = useMemo(() => calculateSessionStats(session, studentIds), [session, studentIds]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return state.students;
-    return state.students.filter(
+    if (!q) return activeStudents;
+    return activeStudents.filter(
       (s) => s.name.toLowerCase().includes(q) || s.role.toLowerCase().includes(q)
     );
-  }, [search, state.students]);
+  }, [activeStudents, search]);
 
-  const selectedStudent = state.students.find((s) => s.id === selectedId) ?? null;
+  const selectedStudent = activeStudents.find((s) => s.id === selectedId) ?? null;
 
   const handleVerifySubmit = async (e: FormEvent) => {
     e.preventDefault();

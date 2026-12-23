@@ -17,12 +17,23 @@ export interface Student {
   email: string;
   phone: string;
   joinedAt: string;
+  archived?: boolean;
+  archivedAt?: string | null;
+}
+
+export interface ProgressLogEntry {
+  id: string;
+  date: string;
+  weight: string;
+  note: string;
+  createdAt: string;
 }
 
 export interface MemberPrivateDetails {
   weight: string;
   age: string;
   dateOfBirth: string;
+  progressLogs?: ProgressLogEntry[];
 }
 
 export interface AttendanceRecord {
@@ -47,6 +58,12 @@ export interface TrainingSession {
   requireAccessCode: boolean;
   meetUrl?: string | null;
   meetCode?: string | null;
+  topic?: string;
+  notes?: string;
+  resourceUrl?: string | null;
+  recordingUrl?: string | null;
+  archived?: boolean;
+  archivedAt?: string | null;
   records: Record<string, AttendanceRecord>;
 }
 
@@ -167,6 +184,20 @@ async function syncAdminCredsToSupabase(creds: AdminCredentials): Promise<boolea
   }
 }
 
+function isMissingSchemaError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code ?? '');
+  if (code === '42703' || code === 'PGRST204' || code === 'PGRST205' || code === '42P01') {
+    return true;
+  }
+  const msg = String(err.message ?? '').toLowerCase();
+  return (
+    msg.includes('does not exist') ||
+    msg.includes('could not find the') ||
+    msg.includes('schema cache')
+  );
+}
+
 async function loadStateFromSupabase(): Promise<{
   state: AttendanceState | null;
   ready: boolean;
@@ -175,13 +206,15 @@ async function loadStateFromSupabase(): Promise<{
   if (!client) return { state: null, ready: false };
 
   try {
-    const [settingsRes, studentsRes, detailsRes, sessionsRes, recordsRes] = await Promise.all([
-      client.from('app_settings').select('*').eq('id', 'main').maybeSingle(),
-      client.from('students').select('*').order('sort_order', { ascending: true }),
-      client.from('student_private_details').select('*'),
-      client.from('training_sessions').select('*').order('sort_order', { ascending: true }),
-      client.from('attendance_records').select('*'),
-    ]);
+    const [settingsRes, studentsRes, detailsRes, sessionsRes, recordsRes, logsRes] =
+      await Promise.all([
+        client.from('app_settings').select('*').eq('id', 'main').maybeSingle(),
+        client.from('students').select('*').order('sort_order', { ascending: true }),
+        client.from('student_private_details').select('*'),
+        client.from('training_sessions').select('*').order('sort_order', { ascending: true }),
+        client.from('attendance_records').select('*'),
+        client.from('student_progress_logs').select('*').order('date', { ascending: false }),
+      ]);
 
     const firstError =
       settingsRes.error ||
@@ -205,13 +238,41 @@ async function loadStateFromSupabase(): Promise<{
       return { state: null, ready: true };
     }
 
+    const logsByStudent = new Map<string, ProgressLogEntry[]>();
+    if (!logsRes.error && Array.isArray(logsRes.data)) {
+      for (const row of logsRes.data) {
+        const sid = String(row.student_id);
+        let list = logsByStudent.get(sid);
+        if (!list) {
+          list = [];
+          logsByStudent.set(sid, list);
+        }
+        list.push({
+          id: String(row.id),
+          date: String(row.date ?? ''),
+          weight: String(row.weight ?? ''),
+          note: String(row.note ?? ''),
+          createdAt: String(row.created_at ?? new Date().toISOString()),
+        });
+      }
+    } else if (logsRes.error && !isMissingSchemaError(logsRes.error)) {
+      warnSupabaseThrottled('Could not load student progress logs from Supabase.', logsRes.error.message);
+    }
+
     const memberDetails: Record<string, MemberPrivateDetails> = {};
     for (const row of detailsRes.data ?? []) {
-      memberDetails[String(row.student_id)] = {
+      const sid = String(row.student_id);
+      memberDetails[sid] = {
         weight: String(row.weight ?? ''),
         age: String(row.age ?? ''),
         dateOfBirth: String(row.date_of_birth ?? ''),
+        progressLogs: logsByStudent.get(sid) ?? [],
       };
+    }
+    for (const [sid, logs] of logsByStudent.entries()) {
+      if (!memberDetails[sid]) {
+        memberDetails[sid] = { weight: '', age: '', dateOfBirth: '', progressLogs: logs };
+      }
     }
 
     const students: Student[] = studentRows.map((row) => ({
@@ -221,6 +282,8 @@ async function loadStateFromSupabase(): Promise<{
       email: String(row.email ?? ''),
       phone: String(row.phone ?? ''),
       joinedAt: String(row.joined_at ?? ''),
+      archived: Boolean(row.archived),
+      archivedAt: row.archived_at ? String(row.archived_at) : null,
     }));
 
     const recordsBySession = new Map<string, Record<string, AttendanceRecord>>();
@@ -266,6 +329,12 @@ async function loadStateFromSupabase(): Promise<{
         requireAccessCode: row.require_access_code !== false,
         meetUrl: row.meet_url ? String(row.meet_url) : null,
         meetCode: row.meet_code ? String(row.meet_code) : null,
+        topic: String(row.topic ?? ''),
+        notes: String(row.notes ?? ''),
+        resourceUrl: row.resource_url ? String(row.resource_url) : null,
+        recordingUrl: row.recording_url ? String(row.recording_url) : null,
+        archived: Boolean(row.archived),
+        archivedAt: row.archived_at ? String(row.archived_at) : null,
         records,
       };
     });
@@ -315,10 +384,17 @@ async function syncStateToSupabase(snapshot: AttendanceState): Promise<boolean> 
       email: s.email,
       phone: s.phone ?? '',
       joined_at: s.joinedAt,
+      archived: Boolean(s.archived),
+      archived_at: s.archivedAt ?? null,
       sort_order: idx,
     }));
     if (studentRows.length > 0) {
-      const { error } = await client.from('students').upsert(studentRows, { onConflict: 'id' });
+      let { error } = await client.from('students').upsert(studentRows, { onConflict: 'id' });
+      if (error && isMissingSchemaError(error)) {
+        const legacyRows = studentRows.map(({ archived: _a, archived_at: _aa, ...rest }) => rest);
+        const retry = await client.from('students').upsert(legacyRows, { onConflict: 'id' });
+        error = retry.error;
+      }
       if (error) {
         warnSupabaseThrottled('Could not sync students to Supabase.', error.message);
         return false;
@@ -354,6 +430,43 @@ async function syncStateToSupabase(snapshot: AttendanceState): Promise<boolean> 
       }
     }
 
+    const validStudentIds = new Set(snapshot.students.map((s) => s.id));
+
+    const logRows: Array<Record<string, unknown>> = [];
+    for (const s of snapshot.students) {
+      const logs = snapshot.memberDetails?.[s.id]?.progressLogs ?? [];
+      for (const entry of logs) {
+        logRows.push({
+          id: entry.id,
+          student_id: s.id,
+          date: entry.date,
+          weight: entry.weight ?? '',
+          note: entry.note ?? '',
+          created_at: entry.createdAt,
+        });
+      }
+    }
+    const existingLogsRes = await client.from('student_progress_logs').select('id');
+    if (!existingLogsRes.error) {
+      if (logRows.length > 0) {
+        const { error } = await client
+          .from('student_progress_logs')
+          .upsert(logRows, { onConflict: 'id' });
+        if (error && !isMissingSchemaError(error)) {
+          warnSupabaseThrottled('Could not sync progress logs to Supabase.', error.message);
+        }
+      }
+      const keepLogIds = new Set(logRows.map((r) => String(r.id)));
+      const removedLogIds = (existingLogsRes.data ?? [])
+        .map((r) => String(r.id))
+        .filter((id) => !keepLogIds.has(id));
+      if (removedLogIds.length > 0) {
+        await client.from('student_progress_logs').delete().in('id', removedLogIds);
+      }
+    } else if (!isMissingSchemaError(existingLogsRes.error)) {
+      warnSupabaseThrottled('Could not inspect progress logs in Supabase.', existingLogsRes.error.message);
+    }
+
     const sessionRows = snapshot.sessions.map((ses, idx) => ({
       id: ses.id,
       title: ses.title,
@@ -367,12 +480,35 @@ async function syncStateToSupabase(snapshot: AttendanceState): Promise<boolean> 
       require_access_code: ses.requireAccessCode,
       meet_url: ses.meetUrl ?? null,
       meet_code: ses.meetCode ?? null,
+      topic: ses.topic ?? '',
+      notes: ses.notes ?? '',
+      resource_url: ses.resourceUrl ?? null,
+      recording_url: ses.recordingUrl ?? null,
+      archived: Boolean(ses.archived),
+      archived_at: ses.archivedAt ?? null,
       sort_order: idx,
     }));
     if (sessionRows.length > 0) {
-      const { error } = await client
+      let { error } = await client
         .from('training_sessions')
         .upsert(sessionRows, { onConflict: 'id' });
+      if (error && isMissingSchemaError(error)) {
+        const legacySessions = sessionRows.map(
+          ({
+            topic: _t,
+            notes: _n,
+            resource_url: _ru,
+            recording_url: _rec,
+            archived: _a,
+            archived_at: _aa,
+            ...rest
+          }) => rest
+        );
+        const retry = await client
+          .from('training_sessions')
+          .upsert(legacySessions, { onConflict: 'id' });
+        error = retry.error;
+      }
       if (error) {
         warnSupabaseThrottled('Could not sync sessions to Supabase.', error.message);
         return false;
@@ -389,7 +525,6 @@ async function syncStateToSupabase(snapshot: AttendanceState): Promise<boolean> 
       }
     }
 
-    const validStudentIds = new Set(snapshot.students.map((s) => s.id));
     const recordRows: Array<Record<string, unknown>> = [];
     for (const ses of snapshot.sessions) {
       for (const [studentId, rec] of Object.entries(ses.records)) {
@@ -680,6 +815,26 @@ function sanitizeString(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+function sanitizeOptionalUrl(value: unknown): string | null | undefined | 'INVALID' {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') return 'INVALID';
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 500) return 'INVALID';
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  if (hasScheme && !/^https?:\/\//i.test(trimmed)) return 'INVALID';
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'INVALID';
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return 'INVALID';
+    return parsed.toString();
+  } catch {
+    return 'INVALID';
+  }
+}
+
 interface AttemptRecord {
   count: number;
   resetAt: number;
@@ -869,9 +1024,19 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       email: s.email,
       phone: s.phone ?? '',
       joinedAt: s.joinedAt,
+      archived: Boolean(s.archived),
+      archivedAt: s.archivedAt ?? null,
     })),
     updatedAt: state.updatedAt,
-    sessions: state.sessions.map(({ accessCode: _omit, ...rest }) => rest),
+    sessions: state.sessions.map(({ accessCode: _omit, ...rest }) => ({
+      ...rest,
+      topic: rest.topic ?? '',
+      notes: rest.notes ?? '',
+      resourceUrl: rest.resourceUrl ?? null,
+      recordingUrl: rest.recordingUrl ?? null,
+      archived: Boolean(rest.archived),
+      archivedAt: rest.archivedAt ?? null,
+    })),
   });
 
   const getMemberDetailsMap = (): Record<string, MemberPrivateDetails> => state.memberDetails ?? {};
@@ -1207,6 +1372,7 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       weight: sanitizeString(req.body?.weight, 24),
       dateOfBirth: validDob,
       age: ageInput || computeAgeFromDob(validDob),
+      progressLogs: [],
     };
 
     for (const session of state.sessions) {
@@ -1247,9 +1413,18 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     if (req.body?.phone !== undefined) {
       student.phone = sanitizeString(req.body.phone, 40);
     }
+    if (typeof req.body?.archived === 'boolean') {
+      student.archived = req.body.archived;
+      student.archivedAt = req.body.archived ? new Date().toISOString() : null;
+    }
 
     if (!state.memberDetails) state.memberDetails = {};
-    const existing = state.memberDetails[student.id] ?? { weight: '', age: '', dateOfBirth: '' };
+    const existing = state.memberDetails[student.id] ?? {
+      weight: '',
+      age: '',
+      dateOfBirth: '',
+      progressLogs: [],
+    };
     if (
       req.body?.weight !== undefined ||
       req.body?.age !== undefined ||
@@ -1272,12 +1447,81 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
           req.body?.weight !== undefined ? sanitizeString(req.body.weight, 24) : existing.weight,
         age: nextAge,
         dateOfBirth: nextDob,
+        progressLogs: existing.progressLogs ?? [],
       };
     }
 
     await commitState();
     res.json({ student, memberDetails: getMemberDetailsMap(), state: getPublicState() });
   });
+
+  app.post('/api/students/:studentId/progress', requireAdmin, async (req: Request, res: Response) => {
+    const student = state.students.find((s) => s.id === req.params.studentId);
+    if (!student) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+    const weight = sanitizeString(req.body?.weight, 24);
+    const note = sanitizeString(req.body?.note, 280);
+    if (!weight && !note) {
+      res.status(400).json({ error: 'Add a weight or a short progress note.' });
+      return;
+    }
+    const rawDate = sanitizeString(req.body?.date, 20);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : formatYMD(new Date());
+
+    if (!state.memberDetails) state.memberDetails = {};
+    const existing = state.memberDetails[student.id] ?? {
+      weight: '',
+      age: '',
+      dateOfBirth: '',
+      progressLogs: [],
+    };
+    const entry: ProgressLogEntry = {
+      id: `log-${crypto.randomUUID().slice(0, 10)}`,
+      date,
+      weight,
+      note,
+      createdAt: new Date().toISOString(),
+    };
+    const nextLogs = [entry, ...(existing.progressLogs ?? [])].sort((a, b) =>
+      b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+    );
+    state.memberDetails[student.id] = {
+      ...existing,
+      weight: weight || existing.weight,
+      progressLogs: nextLogs,
+    };
+
+    await commitState();
+    res.status(201).json({ entry, memberDetails: getMemberDetailsMap(), state: getPublicState() });
+  });
+
+  app.delete(
+    '/api/students/:studentId/progress/:entryId',
+    requireAdmin,
+    async (req: Request, res: Response) => {
+      const student = state.students.find((s) => s.id === req.params.studentId);
+      if (!student) {
+        res.status(404).json({ error: 'Student not found.' });
+        return;
+      }
+      if (!state.memberDetails?.[student.id]) {
+        res.status(404).json({ error: 'Progress entry not found.' });
+        return;
+      }
+      const existing = state.memberDetails[student.id];
+      const before = existing.progressLogs ?? [];
+      const after = before.filter((e) => e.id !== req.params.entryId);
+      if (after.length === before.length) {
+        res.status(404).json({ error: 'Progress entry not found.' });
+        return;
+      }
+      state.memberDetails[student.id] = { ...existing, progressLogs: after };
+      await commitState();
+      res.json({ memberDetails: getMemberDetailsMap(), state: getPublicState() });
+    }
+  );
 
   app.delete('/api/students/:studentId', requireAdmin, async (req: Request, res: Response) => {
     const idx = state.students.findIndex((s) => s.id === req.params.studentId);
@@ -1340,6 +1584,34 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     state.sessions.sort((a, b) => a.date.localeCompare(b.date));
     await commitState();
     res.json({ added, codes: getSessionCodes(), state: getPublicState() });
+  });
+
+  app.post('/api/sessions/archive-older', requireAdmin, async (req: Request, res: Response) => {
+    const rawMonths = Number(req.body?.months);
+    const months = Number.isFinite(rawMonths)
+      ? Math.max(1, Math.min(60, Math.floor(rawMonths)))
+      : 5;
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - months);
+    const nowIso = new Date().toISOString();
+
+    let archivedCount = 0;
+    for (const ses of state.sessions) {
+      if (ses.archived) continue;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ses.date)) continue;
+      const [y, m, d] = ses.date.split('-').map(Number);
+      const sesDate = new Date(y, m - 1, d, 12, 0, 0);
+      if (!Number.isNaN(sesDate.getTime()) && sesDate.getTime() < cutoff.getTime()) {
+        ses.archived = true;
+        ses.archivedAt = nowIso;
+        archivedCount += 1;
+      }
+    }
+
+    if (archivedCount > 0) {
+      await commitState();
+    }
+    res.json({ archivedCount, codes: getSessionCodes(), state: getPublicState() });
   });
 
   app.post('/api/sessions', requireAdmin, async (req: Request, res: Response) => {
@@ -1451,6 +1723,32 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
         }
       }
     }
+    if (req.body?.topic !== undefined) {
+      session.topic = sanitizeString(req.body.topic, 120);
+    }
+    if (req.body?.notes !== undefined) {
+      session.notes = sanitizeString(req.body.notes, 2000);
+    }
+    if (req.body?.resourceUrl !== undefined) {
+      const cleaned = sanitizeOptionalUrl(req.body.resourceUrl);
+      if (cleaned === 'INVALID') {
+        res.status(400).json({ error: 'Please provide a valid slides or resource link (https://...).' });
+        return;
+      }
+      session.resourceUrl = cleaned ?? null;
+    }
+    if (req.body?.recordingUrl !== undefined) {
+      const cleaned = sanitizeOptionalUrl(req.body.recordingUrl);
+      if (cleaned === 'INVALID') {
+        res.status(400).json({ error: 'Please provide a valid replay or recording link (https://...).' });
+        return;
+      }
+      session.recordingUrl = cleaned ?? null;
+    }
+    if (typeof req.body?.archived === 'boolean') {
+      session.archived = req.body.archived;
+      session.archivedAt = req.body.archived ? new Date().toISOString() : null;
+    }
     await commitState();
     const { accessCode: _omit, ...publicSession } = session;
     res.json({ session: publicSession, codes: getSessionCodes(), state: getPublicState() });
@@ -1477,6 +1775,10 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       res.status(404).json({ error: 'Week not found.' });
       return;
     }
+    if (session.archived) {
+      res.status(409).json({ error: 'This class is archived. Restore it first to check in.' });
+      return;
+    }
     if (session.locked) {
       res.status(409).json({ error: 'This week is locked by the instructor.' });
       return;
@@ -1499,6 +1801,10 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     const session = state.sessions.find((s) => s.id === req.params.sessionId);
     if (!session) {
       res.status(404).json({ error: 'Week not found.' });
+      return;
+    }
+    if (session.archived) {
+      res.status(409).json({ error: 'This class is archived. Restore it first to take attendance.' });
       return;
     }
     if (session.locked) {
@@ -1676,6 +1982,7 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     const codeTag = getTrainingDayPrefix(session.date);
 
     for (const s of state.students) {
+      if (s.archived) continue;
       const existing = session.records[s.id] ?? { status: 'unmarked', timestamp: null, note: '' };
       if (onlyUnmarked && existing.status !== 'unmarked') continue;
       session.records[s.id] = {

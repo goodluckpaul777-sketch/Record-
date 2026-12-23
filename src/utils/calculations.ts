@@ -2,9 +2,36 @@ import type {
   AttendanceRecord,
   AttendanceState,
   SessionStats,
+  Student,
   StudentStats,
   TrainingSession,
 } from '../types/attendance';
+
+export function getActiveStudents(students: Student[]): Student[] {
+  return students.filter((s) => !s.archived);
+}
+
+export function getArchivedStudents(students: Student[]): Student[] {
+  return students.filter((s) => Boolean(s.archived));
+}
+
+export function getActiveSessions(sessions: TrainingSession[]): TrainingSession[] {
+  return sessions.filter((s) => !s.archived);
+}
+
+export function getArchivedSessions(sessions: TrainingSession[]): TrainingSession[] {
+  return sessions.filter((s) => Boolean(s.archived));
+}
+
+export function isSessionOlderThanMonths(ymd: string, months = 5): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const sessionDate = new Date(y, m - 1, d, 12, 0, 0);
+  if (Number.isNaN(sessionDate.getTime())) return false;
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - months);
+  return sessionDate.getTime() < cutoff.getTime();
+}
 
 export function getRecord(session: TrainingSession, studentId: string): AttendanceRecord {
   return (
@@ -54,14 +81,16 @@ export function calculateOverallStats(state: AttendanceState): {
   unmarkedSlots: number;
   averageSessionPercent: number;
 } {
-  const studentIds = state.students.map((s) => s.id);
+  const activeStudents = getActiveStudents(state.students);
+  const activeSessions = getActiveSessions(state.sessions);
+  const studentIds = activeStudents.map((s) => s.id);
   let totalSlots = 0;
   let presentSlots = 0;
   let absentSlots = 0;
   let unmarkedSlots = 0;
   let percentSum = 0;
 
-  for (const session of state.sessions) {
+  for (const session of activeSessions) {
     const stats = calculateSessionStats(session, studentIds);
     totalSlots += stats.total;
     presentSlots += stats.present;
@@ -71,7 +100,7 @@ export function calculateOverallStats(state: AttendanceState): {
   }
 
   const averageSessionPercent =
-    state.sessions.length > 0 ? percentSum / state.sessions.length : 0;
+    activeSessions.length > 0 ? percentSum / activeSessions.length : 0;
 
   return {
     totalSlots,
@@ -107,6 +136,25 @@ export function calculateStudentStats(
     unmarked,
     attendancePercent,
   };
+}
+
+export function calculateStudentStreak(
+  studentId: string,
+  sessions: TrainingSession[]
+): { best: number; current: number } {
+  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  let best = 0;
+  let running = 0;
+  for (const ses of sorted) {
+    const status = getRecord(ses, studentId).status;
+    if (status === 'present') {
+      running += 1;
+      if (running > best) best = running;
+    } else if (status === 'absent') {
+      running = 0;
+    }
+  }
+  return { best, current: running };
 }
 
 export function formatPercent(value: number): string {
@@ -228,14 +276,29 @@ export function formatTelHref(phone: string): string {
   return `tel:${phone.replace(/[^+\d]/g, '')}`;
 }
 
+export function normalizeSafeUrl(raw?: string | null): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function buildCsvExport(state: AttendanceState): string {
+  const activeStudents = getActiveStudents(state.students);
+  const activeSessions = getActiveSessions(state.sessions);
   const escape = (val: string | number): string => {
     const str = String(val);
     if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
     return str;
   };
 
-  const sessionHeaders = state.sessions.flatMap((s) => [
+  const sessionHeaders = activeSessions.flatMap((s) => [
     `${s.title} (${s.date}) Status`,
     `${s.title} (${s.date}) Day & Time`,
     `${s.title} (${s.date}) Absence Reason / Note`,
@@ -244,10 +307,10 @@ export function buildCsvExport(state: AttendanceState): string {
   const header = ['Student Name', 'Group', 'Phone', 'Email', ...sessionHeaders, 'Overall %'];
   const rows: string[][] = [header.map(escape)];
 
-  for (const student of state.students) {
-    const stats = calculateStudentStats(student.id, state.sessions);
+  for (const student of activeStudents) {
+    const stats = calculateStudentStats(student.id, activeSessions);
     const cells: (string | number)[] = [student.name, student.role, student.phone, student.email];
-    for (const session of state.sessions) {
+    for (const session of activeSessions) {
       const rec = getRecord(session, student.id);
       cells.push(
         rec.status,
@@ -259,9 +322,9 @@ export function buildCsvExport(state: AttendanceState): string {
     rows.push(cells.map(escape));
   }
 
-  const studentIds = state.students.map((s) => s.id);
+  const studentIds = activeStudents.map((s) => s.id);
   const summaryCells: (string | number)[] = ['Week Attendance %', '', '', ''];
-  for (const session of state.sessions) {
+  for (const session of activeSessions) {
     const st = calculateSessionStats(session, studentIds);
     summaryCells.push(
       formatPercent(st.attendancePercent),
@@ -277,28 +340,30 @@ export function buildCsvExport(state: AttendanceState): string {
 }
 
 export function buildTextSummary(state: AttendanceState, session: TrainingSession): string {
-  const studentIds = state.students.map((s) => s.id);
+  const activeStudents = getActiveStudents(state.students);
+  const studentIds = activeStudents.map((s) => s.id);
   const stats = calculateSessionStats(session, studentIds);
-  const presentNames = state.students
+  const presentNames = activeStudents
     .filter((s) => getRecord(session, s.id).status === 'present')
     .map((s) => {
       const rec = getRecord(session, s.id);
       return `${s.name} (${formatRegisterDateTime(rec.timestamp)})`;
     });
-  const absentNames = state.students
+  const absentNames = activeStudents
     .filter((s) => getRecord(session, s.id).status === 'absent')
     .map((s) => {
       const rec = getRecord(session, s.id);
       const stamp = rec.timestamp ? ` · ${formatRegisterDateTime(rec.timestamp)}` : '';
       return rec.note ? `${s.name} — ${rec.note}${stamp}` : `${s.name}${stamp}`;
     });
-  const unmarkedNames = state.students
+  const unmarkedNames = activeStudents
     .filter((s) => getRecord(session, s.id).status === 'unmarked')
     .map((s) => s.name);
 
   const lines = [
     `${state.programName} — ${session.title}`,
     `Day & Date: ${formatDateWithDay(session.date)} · ${session.startTime}–${session.endTime} · ${session.location}`,
+    ...(session.topic ? [`Topic: ${session.topic}`] : []),
     `Attendance: ${formatPercent(stats.attendancePercent)} (${stats.present}/${stats.total} present, ${stats.absent} absent, ${stats.unmarked} unmarked)`,
     '',
     `Present (${presentNames.length}): ${presentNames.length ? presentNames.join('; ') : 'None'}`,

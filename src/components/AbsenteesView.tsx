@@ -12,6 +12,8 @@ import {
   formatRegisterDateTime,
   formatTelHref,
   formatTrainingDayShort,
+  getActiveSessions,
+  getActiveStudents,
   getRecord,
   toDatetimeLocalValue,
 } from '../utils/calculations';
@@ -28,6 +30,7 @@ interface AbsenteesViewProps {
     timestamp?: string | null
   ) => Promise<boolean>;
   onJumpToSession: (sessionId: string) => void;
+  onOpenProfile?: (studentId: string) => void;
 }
 
 export function AbsenteesView({
@@ -36,7 +39,10 @@ export function AbsenteesView({
   verifiedCodes,
   onMark,
   onJumpToSession,
+  onOpenProfile,
 }: AbsenteesViewProps) {
+  const activeStudents = useMemo(() => getActiveStudents(state.students), [state.students]);
+  const activeSessions = useMemo(() => getActiveSessions(state.sessions), [state.sessions]);
   const [sessionFilter, setSessionFilter] = useState<string>('all');
   const [copied, setCopied] = useState(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -62,9 +68,9 @@ export function AbsenteesView({
       note: string;
     }[] = [];
 
-    for (const session of state.sessions) {
+    for (const session of activeSessions) {
       if (sessionFilter !== 'all' && session.id !== sessionFilter) continue;
-      for (const student of state.students) {
+      for (const student of activeStudents) {
         const rec = getRecord(session, student.id);
         if (rec.status === 'absent') {
           rows.push({
@@ -88,15 +94,15 @@ export function AbsenteesView({
     }
 
     return rows.sort((a, b) => b.date.localeCompare(a.date));
-  }, [sessionFilter, state.sessions, state.students]);
+  }, [activeSessions, activeStudents, sessionFilter]);
 
   const byStudent = useMemo(() => {
-    return state.students
+    return activeStudents
       .map((student) => {
-        const missed = state.sessions.filter(
+        const missed = activeSessions.filter(
           (s) => getRecord(s, student.id).status === 'absent'
         );
-        const totalSessions = state.sessions.length;
+        const totalSessions = activeSessions.length;
         const absencePercent =
           totalSessions > 0 ? (missed.length / totalSessions) * 100 : 0;
         return {
@@ -108,7 +114,7 @@ export function AbsenteesView({
       })
       .filter((item) => item.missedCount > 0)
       .sort((a, b) => b.missedCount - a.missedCount);
-  }, [state.sessions, state.students]);
+  }, [activeSessions, activeStudents]);
 
   const saveReason = async (sessionId: string, studentId: string, text: string) => {
     await onMark(sessionId, studentId, 'absent', text.trim());
@@ -173,8 +179,8 @@ export function AbsenteesView({
             onChange={(e) => setSessionFilter(e.target.value)}
             className="h-10 px-3 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
           >
-            <option value="all">All weeks ({state.sessions.length})</option>
-            {state.sessions.map((s) => (
+            <option value="all">All weeks ({activeSessions.length})</option>
+            {activeSessions.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title}
               </option>
@@ -233,7 +239,17 @@ export function AbsenteesView({
                     return (
                       <tr key={ev.key} className="hover:bg-slate-50/80">
                         <td className="py-3.5 pl-5 pr-3 align-top">
-                          <div className="font-semibold text-slate-900">{ev.studentName}</div>
+                          {onOpenProfile ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProfile(ev.studentId)}
+                              className="font-semibold text-slate-900 hover:text-teal-700 hover:underline underline-offset-2 text-left cursor-pointer"
+                            >
+                              {ev.studentName}
+                            </button>
+                          ) : (
+                            <div className="font-semibold text-slate-900">{ev.studentName}</div>
+                          )}
                           <div className="text-xs text-slate-500">{ev.role}</div>
                           {ev.phone && (
                             <a
@@ -435,9 +451,19 @@ export function AbsenteesView({
               byStudent.map((item) => (
                 <div key={item.student.id} className="px-5 py-4">
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {item.student.name}
-                    </span>
+                    {onOpenProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenProfile(item.student.id)}
+                        className="text-sm font-semibold text-slate-900 hover:text-teal-700 hover:underline underline-offset-2 text-left cursor-pointer"
+                      >
+                        {item.student.name}
+                      </button>
+                    ) : (
+                      <span className="text-sm font-semibold text-slate-900">
+                        {item.student.name}
+                      </span>
+                    )}
                     <span className="font-mono text-sm font-semibold text-red-700 tabular-nums shrink-0">
                       {item.missedCount} missed ({formatPercent(item.absencePercent)})
                     </span>

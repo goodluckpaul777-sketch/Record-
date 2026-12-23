@@ -18,6 +18,8 @@ create table if not exists public.students (
   email text not null default '',
   phone text not null default '',
   joined_at text not null default '',
+  archived boolean not null default false,
+  archived_at timestamptz,
   sort_order integer not null default 0
 );
 
@@ -26,6 +28,15 @@ create table if not exists public.student_private_details (
   weight text not null default '',
   age text not null default '',
   date_of_birth text not null default ''
+);
+
+create table if not exists public.student_progress_logs (
+  id text primary key,
+  student_id text not null references public.students(id) on delete cascade,
+  date text not null,
+  weight text not null default '',
+  note text not null default '',
+  created_at timestamptz not null default now()
 );
 
 create table if not exists public.training_sessions (
@@ -41,6 +52,12 @@ create table if not exists public.training_sessions (
   require_access_code boolean not null default true,
   meet_url text,
   meet_code text,
+  topic text not null default '',
+  notes text not null default '',
+  resource_url text,
+  recording_url text,
+  archived boolean not null default false,
+  archived_at timestamptz,
   sort_order integer not null default 0
 );
 
@@ -63,9 +80,19 @@ create table if not exists public.admin_credentials (
   updated_at timestamptz not null default now()
 );
 
+alter table public.students add column if not exists archived boolean not null default false;
+alter table public.students add column if not exists archived_at timestamptz;
+alter table public.training_sessions add column if not exists topic text not null default '';
+alter table public.training_sessions add column if not exists notes text not null default '';
+alter table public.training_sessions add column if not exists resource_url text;
+alter table public.training_sessions add column if not exists recording_url text;
+alter table public.training_sessions add column if not exists archived boolean not null default false;
+alter table public.training_sessions add column if not exists archived_at timestamptz;
+
 alter table public.app_settings enable row level security;
 alter table public.students enable row level security;
 alter table public.student_private_details enable row level security;
+alter table public.student_progress_logs enable row level security;
 alter table public.training_sessions enable row level security;
 alter table public.attendance_records enable row level security;
 alter table public.admin_credentials enable row level security;
@@ -73,6 +100,7 @@ alter table public.admin_credentials enable row level security;
 grant all on table public.app_settings to service_role;
 grant all on table public.students to service_role;
 grant all on table public.student_private_details to service_role;
+grant all on table public.student_progress_logs to service_role;
 grant all on table public.training_sessions to service_role;
 grant all on table public.attendance_records to service_role;
 grant all on table public.admin_credentials to service_role;

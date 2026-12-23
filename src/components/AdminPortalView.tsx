@@ -1,14 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   CalendarPlus,
   Check,
   Copy,
   ExternalLink,
+  FileText,
   KeyRound,
   Lock,
   LogOut,
   Pencil,
   Phone,
+  PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -28,17 +32,25 @@ import type {
 import type { ConnectionState } from '../hooks/useAttendance';
 import {
   calculateOverallStats,
+  calculateSessionStats,
   calculateStudentStats,
   computeAgeFromDob,
   formatDateWithDay,
   formatPercent,
   formatShortDate,
   formatTelHref,
+  getActiveSessions,
+  getActiveStudents,
+  getArchivedSessions,
+  getArchivedStudents,
+  normalizeSafeUrl,
 } from '../utils/calculations';
 import { LiveRollCallView } from './LiveRollCallView';
 import { AbsenteesView } from './AbsenteesView';
 import { SessionsView } from './SessionsView';
 import { GoogleMeetCard } from './GoogleMeetCard';
+import { SwipeableRow } from './SwipeableRow';
+import { MemberProfileDrawer } from './MemberProfileDrawer';
 import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 
 interface AdminPortalViewProps {
@@ -99,11 +111,28 @@ interface AdminPortalViewProps {
       dateOfBirth?: string;
     }
   ) => Promise<boolean>;
+  onSetStudentArchived: (studentId: string, archived: boolean) => Promise<boolean>;
+  onAddProgressLog: (
+    studentId: string,
+    payload: { date?: string; weight?: string; note: string }
+  ) => Promise<boolean>;
+  onDeleteProgressLog: (studentId: string, entryId: string) => Promise<boolean>;
   onDeleteStudent: (studentId: string) => Promise<boolean>;
   onGenerateMonth: (year: number, month: number) => Promise<number | null>;
   onToggleLock: (sessionId: string, locked: boolean) => Promise<boolean>;
   onToggleRequireCode: (sessionId: string, requireAccessCode: boolean) => Promise<boolean>;
   onRegenerateCode: (sessionId: string) => Promise<string | null>;
+  onSaveSessionNotes: (
+    sessionId: string,
+    payload: {
+      topic: string;
+      notes: string;
+      resourceUrl: string | null;
+      recordingUrl: string | null;
+    }
+  ) => Promise<boolean>;
+  onSetSessionArchived: (sessionId: string, archived: boolean) => Promise<boolean>;
+  onArchiveOlderSessions: (months: number) => Promise<number | null>;
   onDeleteSession: (sessionId: string) => Promise<boolean>;
   onUpdateProgram: (payload: { programName: string; cohort: string }) => Promise<boolean>;
   onResetDemo: () => Promise<boolean>;
@@ -117,6 +146,7 @@ const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: 'absentees', label: 'Absentees' },
   { id: 'weeks', label: 'Weeks' },
   { id: 'students', label: 'Students' },
+  { id: 'archive', label: 'Archive' },
 ];
 
 function currentMonthInputValue(): string {
@@ -148,17 +178,30 @@ export function AdminPortalView({
   onBulkMark,
   onAddStudent,
   onUpdateStudent,
+  onSetStudentArchived,
+  onAddProgressLog,
+  onDeleteProgressLog,
   onDeleteStudent,
   onGenerateMonth,
   onToggleLock,
   onToggleRequireCode,
   onRegenerateCode,
+  onSaveSessionNotes,
+  onSetSessionArchived,
+  onArchiveOlderSessions,
   onDeleteSession,
   onUpdateProgram,
   onResetDemo,
   onOpenNewSession,
 }: AdminPortalViewProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
+  const [undoBanner, setUndoBanner] = useState<{
+    kind: 'student' | 'session';
+    id: string;
+    label: string;
+  } | null>(null);
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
 
   // Auth form states
   const [passcode, setPasscode] = useState('');
@@ -487,6 +530,40 @@ export function AdminPortalView({
     }
   };
 
+  const activeStudents = getActiveStudents(state.students);
+  const archivedStudents = getArchivedStudents(state.students);
+  const activeSessions = getActiveSessions(state.sessions);
+  const archivedSessions = getArchivedSessions(state.sessions);
+  const archiveCount = archivedStudents.length + archivedSessions.length;
+  const profileStudent = state.students.find((s) => s.id === profileStudentId) ?? null;
+
+  const handleArchiveStudent = async (student: Student) => {
+    const ok = await onSetStudentArchived(student.id, true);
+    if (ok) {
+      setUndoBanner({ kind: 'student', id: student.id, label: `${student.name} moved to Archive.` });
+    }
+    return ok;
+  };
+
+  const handleArchiveSession = async (session: TrainingSession) => {
+    const ok = await onSetSessionArchived(session.id, true);
+    if (ok) {
+      setUndoBanner({ kind: 'session', id: session.id, label: `${session.title} moved to Archive.` });
+    }
+    return ok;
+  };
+
+  const handleUndoArchive = async () => {
+    if (!undoBanner) return;
+    const item = undoBanner;
+    setUndoBanner(null);
+    if (item.kind === 'student') {
+      await onSetStudentArchived(item.id, false);
+    } else {
+      await onSetSessionArchived(item.id, false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Admin Header & Internal Tab Bar */}
@@ -524,7 +601,12 @@ export function AdminPortalView({
                   active ? 'text-teal-800' : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {t.label}
+                <span>{t.label}</span>
+                {t.id === 'archive' && archiveCount > 0 && (
+                  <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-amber-100 text-amber-800 rounded tabular-nums">
+                    {archiveCount}
+                  </span>
+                )}
                 {active && (
                   <span
                     className="absolute left-2 right-2 bottom-0 h-[2px] bg-teal-700"
@@ -536,6 +618,44 @@ export function AdminPortalView({
           })}
         </nav>
       </div>
+
+      {undoBanner && (
+        <div
+          role="status"
+          className="px-4 py-3 bg-slate-900 text-white rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Archive className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{undoBanner.label}</span>
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndoArchive}
+              className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUndoBanner(null);
+                setTab('archive');
+              }}
+              className="text-xs text-slate-300 hover:text-white cursor-pointer"
+            >
+              View Archive
+            </button>
+            <button
+              type="button"
+              onClick={() => setUndoBanner(null)}
+              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tab 1: Codes & Settings */}
       {tab === 'overview' && (
@@ -582,7 +702,7 @@ export function AdminPortalView({
             </div>
 
             <div className="divide-y divide-slate-100">
-              {state.sessions.map((session) => {
+              {activeSessions.map((session) => {
                 const code = adminCodes[session.id] ?? '------';
                 return (
                   <div
@@ -813,14 +933,14 @@ export function AdminPortalView({
                 Paste a Google Meet link or meeting code for any week below. It immediately appears on the public Google Meet page for everyone to join.
               </p>
             </div>
-            {state.sessions.length > 1 && (
+            {activeSessions.length > 1 && (
               <select
                 aria-label="Choose training week for Google Meet"
                 value={activeSession.id}
                 onChange={(e) => onSelectSession(e.target.value)}
                 className="h-10 px-3 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[260px]"
               >
-                {state.sessions.map((s) => (
+                {activeSessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title} ({s.meetUrl ? 'Link saved' : 'No link'})
                   </option>
@@ -842,7 +962,7 @@ export function AdminPortalView({
               </h3>
             </div>
             <div className="divide-y divide-slate-100">
-              {state.sessions.map((s) => {
+              {activeSessions.map((s) => {
                 const isSelected = s.id === activeSession.id;
                 return (
                   <div
@@ -911,6 +1031,7 @@ export function AdminPortalView({
           onToggleLock={onToggleLock}
           onToggleRequireCode={onToggleRequireCode}
           onRegenerateCode={onRegenerateCode}
+          onOpenProfile={(id) => setProfileStudentId(id)}
         />
       )}
 
@@ -925,6 +1046,7 @@ export function AdminPortalView({
             onSelectSession(sessionId);
             setTab('rollcall');
           }}
+          onOpenProfile={(id) => setProfileStudentId(id)}
         />
       )}
 
@@ -942,6 +1064,13 @@ export function AdminPortalView({
           onOpenNewSession={onOpenNewSession}
           onGenerateMonth={onGenerateMonth}
           onToggleLock={onToggleLock}
+          onSaveNotes={onSaveSessionNotes}
+          onArchiveSession={async (sessionId) => {
+            const target = state.sessions.find((s) => s.id === sessionId);
+            if (!target) return false;
+            return handleArchiveSession(target);
+          }}
+          onArchiveOlder={onArchiveOlderSessions}
           onDeleteSession={onDeleteSession}
         />
       )}
@@ -949,9 +1078,9 @@ export function AdminPortalView({
       {/* Tab 5: Students + Admin-only private fields (weight, age, dateOfBirth) */}
       {tab === 'students' && (() => {
         const overallSeason = calculateOverallStats(state);
-        const studentSeasonStats = state.students.map((s) => ({
+        const studentSeasonStats = activeStudents.map((s) => ({
           id: s.id,
-          stats: calculateStudentStats(s.id, state.sessions),
+          stats: calculateStudentStats(s.id, activeSessions),
         }));
         const perfectCount = studentSeasonStats.filter(
           (x) => x.stats.sessionsTotal > 0 && x.stats.present === x.stats.sessionsTotal
@@ -965,18 +1094,18 @@ export function AdminPortalView({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200">
             <h2 className="font-display text-base font-semibold text-slate-900">
-              Members & private details ({state.students.length})
+              Members & private details ({activeStudents.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Weight, age, and date of birth stay strictly inside this Admin Portal. Season % tracks each member across all scheduled weeks.
+              Tap a name for attendance history & progress log · Swipe left to archive · Swipe right to delete.
             </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-slate-200 bg-slate-50/50 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
             <div className="px-5 py-3.5">
-              <div className="text-[11px] font-medium text-slate-500">Total weeks</div>
+              <div className="text-[11px] font-medium text-slate-500">Active weeks</div>
               <div className="mt-0.5 font-mono text-xl font-semibold text-slate-900 tabular-nums">
-                {state.sessions.length}
+                {activeSessions.length}
               </div>
             </div>
             <div className="px-5 py-3.5">
@@ -988,13 +1117,13 @@ export function AdminPortalView({
             <div className="px-5 py-3.5">
               <div className="text-[11px] font-medium text-slate-500">Attended all weeks</div>
               <div className="mt-0.5 font-mono text-xl font-semibold text-emerald-700 tabular-nums">
-                {perfectCount} / {state.students.length}
+                {perfectCount} / {activeStudents.length}
               </div>
             </div>
             <div className="px-5 py-3.5">
               <div className="text-[11px] font-medium text-slate-500">75%+ attendance</div>
               <div className="mt-0.5 font-mono text-xl font-semibold text-teal-800 tabular-nums">
-                {steadyCount} / {state.students.length}
+                {steadyCount} / {activeStudents.length}
               </div>
             </div>
           </div>
@@ -1123,7 +1252,113 @@ export function AdminPortalView({
             </div>
           </form>
 
-          <div className="overflow-x-auto">
+          {/* Mobile swipeable member list (Swipe left -> Archive, Swipe right -> Delete) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {activeStudents.length === 0 ? (
+              <p className="py-10 px-5 text-center text-sm text-slate-500">
+                No active members. Add one above or restore from Archive.
+              </p>
+            ) : (
+              activeStudents.map((student, idx) => {
+                const priv = memberDetails[student.id] ?? { weight: '', age: '', dateOfBirth: '' };
+                const st = statsById.get(student.id) ?? {
+                  sessionsTotal: activeSessions.length,
+                  present: 0,
+                  absent: 0,
+                  unmarked: activeSessions.length,
+                  attendancePercent: 0,
+                };
+                const seasonColor =
+                  st.present === 0 && st.absent === 0
+                    ? 'text-slate-400'
+                    : st.attendancePercent >= 75
+                    ? 'text-emerald-700'
+                    : st.attendancePercent >= 50
+                    ? 'text-amber-700'
+                    : 'text-red-700';
+                return (
+                  <SwipeableRow
+                    key={student.id}
+                    disabled={confirmDeleteId === student.id}
+                    onSwipeLeft={() => {
+                      void handleArchiveStudent(student);
+                    }}
+                    onSwipeRight={() => setConfirmDeleteId(student.id)}
+                  >
+                    <div className="px-4 py-3.5 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs text-slate-400 tabular-nums">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setProfileStudentId(student.id)}
+                              className="font-semibold text-slate-900 hover:text-teal-700 text-left truncate cursor-pointer"
+                            >
+                              {student.name}
+                            </button>
+                          </div>
+                          <div className="mt-0.5 pl-6 text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{student.role}</span>
+                            <span className={`font-mono font-semibold tabular-nums ${seasonColor}`}>
+                              {formatPercent(st.attendancePercent)} ({st.present}/{st.sessionsTotal})
+                            </span>
+                            {priv.weight && <span className="font-mono text-slate-600">{priv.weight}</span>}
+                            {priv.age && <span className="font-mono text-slate-600">{priv.age} yrs</span>}
+                          </div>
+                        </div>
+
+                        {confirmDeleteId === student.id ? (
+                          <div className="inline-flex items-center gap-2 text-xs shrink-0">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onDeleteStudent(student.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="font-semibold text-red-700 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-slate-500 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleArchiveStudent(student)}
+                              aria-label={`Archive ${student.name}`}
+                              className="p-1.5 text-slate-400 hover:text-amber-700 cursor-pointer"
+                            >
+                              <Archive className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(student.id)}
+                              aria-label={`Delete ${student.name}`}
+                              className="p-1.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </SwipeableRow>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-white text-xs font-medium text-slate-500">
@@ -1139,21 +1374,21 @@ export function AdminPortalView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {state.students.length === 0 ? (
+                {activeStudents.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-10 px-6 text-center text-slate-500">
-                      No members on the roster yet. Add your first member above.
+                      No active members on the roster yet. Add your first member above or restore from Archive.
                     </td>
                   </tr>
                 ) : (
-                  state.students.map((student, idx) => {
+                  activeStudents.map((student, idx) => {
                     const isEditing = editingId === student.id;
                     const priv = memberDetails[student.id] ?? { weight: '', age: '', dateOfBirth: '' };
                     const st = statsById.get(student.id) ?? {
-                      sessionsTotal: state.sessions.length,
+                      sessionsTotal: activeSessions.length,
                       present: 0,
                       absent: 0,
-                      unmarked: state.sessions.length,
+                      unmarked: activeSessions.length,
                       attendancePercent: 0,
                     };
                     const seasonColor =
@@ -1193,7 +1428,13 @@ export function AdminPortalView({
                             </div>
                           ) : (
                             <div>
-                              <div className="font-semibold text-slate-900">{student.name}</div>
+                              <button
+                                type="button"
+                                onClick={() => setProfileStudentId(student.id)}
+                                className="font-semibold text-slate-900 hover:text-teal-700 hover:underline underline-offset-2 text-left cursor-pointer"
+                              >
+                                {student.name}
+                              </button>
                               <div className="text-xs text-slate-500">{student.role}</div>
                             </div>
                           )}
@@ -1348,14 +1589,25 @@ export function AdminPortalView({
                                 type="button"
                                 onClick={() => startEdit(student)}
                                 aria-label={`Edit ${student.name}`}
+                                title="Edit member"
                                 className="text-slate-400 hover:text-slate-800 cursor-pointer"
                               >
                                 <Pencil className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
+                                onClick={() => handleArchiveStudent(student)}
+                                aria-label={`Archive ${student.name}`}
+                                title="Archive member"
+                                className="text-slate-400 hover:text-amber-700 cursor-pointer"
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setConfirmDeleteId(student.id)}
                                 aria-label={`Remove ${student.name}`}
+                                title="Delete member"
                                 className="text-slate-400 hover:text-red-700 cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -1373,6 +1625,250 @@ export function AdminPortalView({
         </section>
         );
       })()}
+
+      {/* Tab 6: Archive (old classes & inactive members kept safely out of main progress) */}
+      {tab === 'archive' && (
+        <div className="space-y-6">
+          <div className="bg-amber-50/70 border border-amber-200 rounded-xl px-5 py-3.5 text-sm text-amber-900">
+            Archived members and classes are saved here for future reference and{' '}
+            <strong>do not affect</strong> active attendance percentages, roll call, or exports.
+            Swipe left to restore or right to delete.
+          </div>
+
+          {/* Archived Members */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Archived members ({archivedStudents.length})
+              </h2>
+            </div>
+
+            {archivedStudents.length === 0 ? (
+              <p className="py-8 px-6 text-sm text-slate-500">
+                No archived members yet. Swipe left on a member in the Students tab to move them here.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {archivedStudents.map((student) => {
+                  const st = calculateStudentStats(student.id, activeSessions);
+                  return (
+                    <SwipeableRow
+                      key={student.id}
+                      disabled={confirmDeleteId === student.id}
+                      swipeLeftLabel="Restore"
+                      swipeLeftIcon="restore"
+                      onSwipeLeft={() => {
+                        void onSetStudentArchived(student.id, false);
+                      }}
+                      onSwipeRight={() => setConfirmDeleteId(student.id)}
+                    >
+                      <div className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setProfileStudentId(student.id)}
+                            className="font-semibold text-slate-900 hover:text-teal-700 hover:underline underline-offset-2 text-left cursor-pointer"
+                          >
+                            {student.name}
+                          </button>
+                          <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {student.role} · {formatPercent(st.attendancePercent)} across active weeks
+                            {student.archivedAt
+                              ? ` · Archived ${formatShortDate(student.archivedAt.slice(0, 10))}`
+                              : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onSetStudentArchived(student.id, false)}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </button>
+                          {confirmDeleteId === student.id ? (
+                            <span className="inline-flex items-center gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteStudent(student.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="font-semibold text-red-700 cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-slate-500 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(student.id)}
+                              aria-label={`Delete ${student.name}`}
+                              className="p-1.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </SwipeableRow>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Archived Classes */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Archived classes ({archivedSessions.length})
+              </h2>
+            </div>
+
+            {archivedSessions.length === 0 ? (
+              <p className="py-8 px-6 text-sm text-slate-500">
+                No archived classes yet. Classes older than 5 months can be archived in one tap from the Weeks tab.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {archivedSessions.map((ses) => {
+                  const st = calculateSessionStats(
+                    ses,
+                    activeStudents.map((s) => s.id)
+                  );
+                  const safeResource = normalizeSafeUrl(ses.resourceUrl);
+                  const safeRecording = normalizeSafeUrl(ses.recordingUrl);
+                  return (
+                    <SwipeableRow
+                      key={ses.id}
+                      disabled={confirmDeleteSessionId === ses.id}
+                      swipeLeftLabel="Restore"
+                      swipeLeftIcon="restore"
+                      onSwipeLeft={() => {
+                        void onSetSessionArchived(ses.id, false);
+                      }}
+                      onSwipeRight={
+                        state.sessions.length > 1
+                          ? () => setConfirmDeleteSessionId(ses.id)
+                          : undefined
+                      }
+                    >
+                      <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="font-semibold text-slate-900">{ses.title}</div>
+                          <div className="text-xs text-slate-500 tabular-nums">
+                            {formatDateWithDay(ses.date)} · {formatPercent(st.attendancePercent)} (
+                            {st.present}/{st.total} present)
+                          </div>
+                          {ses.topic && (
+                            <div className="text-xs text-slate-700 font-medium">
+                              Topic: {ses.topic}
+                            </div>
+                          )}
+                          {(safeResource || safeRecording) && (
+                            <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                              {safeResource && (
+                                <a
+                                  href={safeResource}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-900"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Slides</span>
+                                </a>
+                              )}
+                              {safeRecording && (
+                                <a
+                                  href={safeRecording}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-900"
+                                >
+                                  <PlayCircle className="w-3 h-3" />
+                                  <span>Replay</span>
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onSetSessionArchived(ses.id, false)}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </button>
+                          {state.sessions.length > 1 &&
+                            (confirmDeleteSessionId === ses.id ? (
+                              <span className="inline-flex items-center gap-2 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onDeleteSession(ses.id);
+                                    setConfirmDeleteSessionId(null);
+                                  }}
+                                  className="font-semibold text-red-700 cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSessionId(null)}
+                                  className="text-slate-500 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSessionId(ses.id)}
+                                aria-label={`Delete ${ses.title}`}
+                                className="p-1.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    </SwipeableRow>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      <MemberProfileDrawer
+        student={profileStudent}
+        sessions={state.sessions}
+        isAdmin={true}
+        privateDetails={profileStudent ? memberDetails[profileStudent.id] : undefined}
+        onClose={() => setProfileStudentId(null)}
+        onAddProgressLog={onAddProgressLog}
+        onDeleteProgressLog={onDeleteProgressLog}
+        onToggleArchive={async (studentId, archived) => {
+          const target = state.students.find((s) => s.id === studentId);
+          if (archived && target) return handleArchiveStudent(target);
+          return onSetStudentArchived(studentId, archived);
+        }}
+        onDeleteStudent={onDeleteStudent}
+      />
     </div>
   );
 }

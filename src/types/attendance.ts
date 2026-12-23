@@ -2,7 +2,14 @@ export type AttendanceStatus = 'present' | 'absent' | 'unmarked';
 
 export type NavView = 'attendance' | 'video' | 'admin';
 
-export type AdminTab = 'overview' | 'meet' | 'rollcall' | 'absentees' | 'weeks' | 'students';
+export type AdminTab =
+  | 'overview'
+  | 'meet'
+  | 'rollcall'
+  | 'absentees'
+  | 'weeks'
+  | 'students'
+  | 'archive';
 
 export type FilterStatus = 'all' | AttendanceStatus;
 
@@ -21,12 +28,23 @@ export interface Student {
   email: string;
   phone: string;
   joinedAt: string;
+  archived?: boolean;
+  archivedAt?: string | null;
+}
+
+export interface ProgressLogEntry {
+  id: string;
+  date: string;
+  weight: string;
+  note: string;
+  createdAt: string;
 }
 
 export interface MemberPrivateDetails {
   weight: string;
   age: string;
   dateOfBirth: string;
+  progressLogs?: ProgressLogEntry[];
 }
 
 export interface AttendanceRecord {
@@ -51,6 +69,12 @@ export interface TrainingSession {
   requireAccessCode: boolean;
   meetUrl?: string | null;
   meetCode?: string | null;
+  topic?: string;
+  notes?: string;
+  resourceUrl?: string | null;
+  recordingUrl?: string | null;
+  archived?: boolean;
+  archivedAt?: string | null;
   records: Record<string, AttendanceRecord>;
 }
 

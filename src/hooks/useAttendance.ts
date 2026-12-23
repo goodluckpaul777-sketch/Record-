@@ -14,6 +14,7 @@ interface ApiPayload {
   codes?: Record<string, string>;
   memberDetails?: Record<string, MemberPrivateDetails>;
   added?: number;
+  archivedCount?: number;
   viewers?: number;
   error?: string;
 }
@@ -464,6 +465,48 @@ export function useAttendance() {
     [mutate]
   );
 
+  const setStudentArchived = useCallback(
+    async (studentId: string, archived: boolean) => {
+      const result = await mutate(
+        `/api/students/${encodeURIComponent(studentId)}`,
+        { method: 'PATCH', body: JSON.stringify({ archived }) },
+        `archive-student:${studentId}`,
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
+  const addProgressLog = useCallback(
+    async (
+      studentId: string,
+      payload: { date?: string; weight?: string; note: string }
+    ) => {
+      const result = await mutate(
+        `/api/students/${encodeURIComponent(studentId)}/progress`,
+        { method: 'POST', body: JSON.stringify(payload) },
+        `progress-add:${studentId}`,
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
+  const deleteProgressLog = useCallback(
+    async (studentId: string, entryId: string) => {
+      const result = await mutate(
+        `/api/students/${encodeURIComponent(studentId)}/progress/${encodeURIComponent(entryId)}`,
+        { method: 'DELETE' },
+        `progress-del:${entryId}`,
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
   const deleteStudent = useCallback(
     async (studentId: string) => {
       const result = await mutate(
@@ -527,6 +570,12 @@ export function useAttendance() {
           | 'requireAccessCode'
           | 'meetUrl'
           | 'meetCode'
+          | 'topic'
+          | 'notes'
+          | 'resourceUrl'
+          | 'recordingUrl'
+          | 'archived'
+          | 'archivedAt'
         >
       >
     ) => {
@@ -537,6 +586,26 @@ export function useAttendance() {
         true
       );
       return Boolean(result);
+    },
+    [mutate]
+  );
+
+  const setSessionArchived = useCallback(
+    async (sessionId: string, archived: boolean) => {
+      return updateSession(sessionId, { archived });
+    },
+    [updateSession]
+  );
+
+  const archiveOlderSessions = useCallback(
+    async (months = 5): Promise<number | null> => {
+      const result = await mutate(
+        '/api/sessions/archive-older',
+        { method: 'POST', body: JSON.stringify({ months }) },
+        'archive-older',
+        true
+      );
+      return result ? (result.archivedCount ?? 0) : null;
     },
     [mutate]
   );
@@ -677,10 +746,15 @@ export function useAttendance() {
     bulkMark,
     addStudent,
     updateStudent,
+    setStudentArchived,
+    addProgressLog,
+    deleteProgressLog,
     deleteStudent,
     createSession,
     generateMonthFridays,
     updateSession,
+    setSessionArchived,
+    archiveOlderSessions,
     regenerateCode,
     verifyCheckInCode,
     selfCheckInRegister,

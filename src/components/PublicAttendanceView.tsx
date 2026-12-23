@@ -1,5 +1,15 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Lock, Minus, Phone, Search, ShieldCheck, X } from 'lucide-react';
+import {
+  Check,
+  FileText,
+  Lock,
+  Minus,
+  Phone,
+  PlayCircle,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import {
   ABSENCE_REASON_PRESETS,
   type AttendanceState,
@@ -15,10 +25,14 @@ import {
   formatRealTimeStamp,
   formatTrainingDayShort,
   formatTelHref,
+  getActiveSessions,
+  getActiveStudents,
   getRecord,
+  normalizeSafeUrl,
 } from '../utils/calculations';
 import type { ConnectionState } from '../hooks/useAttendance';
 import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
+import { MemberProfileDrawer } from './MemberProfileDrawer';
 
 interface PublicAttendanceViewProps {
   state: AttendanceState;
@@ -64,10 +78,14 @@ export function PublicAttendanceView({
   const [absentForId, setAbsentForId] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
 
   const canRegister = !activeSession.locked && Boolean(verifiedCode);
 
-  const studentIds = useMemo(() => state.students.map((s) => s.id), [state.students]);
+  const activeStudents = useMemo(() => getActiveStudents(state.students), [state.students]);
+  const activeSessions = useMemo(() => getActiveSessions(state.sessions), [state.sessions]);
+
+  const studentIds = useMemo(() => activeStudents.map((s) => s.id), [activeStudents]);
   const stats = useMemo(
     () => calculateSessionStats(activeSession, studentIds),
     [activeSession, studentIds]
@@ -76,7 +94,7 @@ export function PublicAttendanceView({
   const seasonSummary = useMemo(() => {
     const overall = calculateOverallStats(state);
     const byStudent = new Map(
-      state.students.map((s) => [s.id, calculateStudentStats(s.id, state.sessions)])
+      activeStudents.map((s) => [s.id, calculateStudentStats(s.id, activeSessions)])
     );
     let completedAll = 0;
     let atLeast75 = 0;
@@ -85,11 +103,11 @@ export function PublicAttendanceView({
       if (st.sessionsTotal > 0 && st.attendancePercent >= 75) atLeast75 += 1;
     }
     return { overall, byStudent, completedAll, atLeast75 };
-  }, [state]);
+  }, [activeSessions, activeStudents, state]);
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return state.students.filter((student) => {
+    return activeStudents.filter((student) => {
       const rec = getRecord(activeSession, student.id);
       if (filter !== 'all' && rec.status !== filter) return false;
       if (!q) return true;
@@ -99,7 +117,21 @@ export function PublicAttendanceView({
         rec.note.toLowerCase().includes(q)
       );
     });
-  }, [activeSession, filter, search, state.students]);
+  }, [activeSession, activeStudents, filter, search]);
+
+  const profileStudent = useMemo(
+    () => state.students.find((s) => s.id === profileStudentId) ?? null,
+    [profileStudentId, state.students]
+  );
+
+  const safeResourceUrl = normalizeSafeUrl(activeSession.resourceUrl);
+  const safeRecordingUrl = normalizeSafeUrl(activeSession.recordingUrl);
+  const hasLessonInfo = Boolean(
+    activeSession.topic?.trim() ||
+      activeSession.notes?.trim() ||
+      safeResourceUrl ||
+      safeRecordingUrl
+  );
 
   const handleUnlock = async (e: FormEvent) => {
     e.preventDefault();
@@ -205,7 +237,7 @@ export function PublicAttendanceView({
               </p>
             </div>
 
-            {state.sessions.length > 1 && (
+            {activeSessions.length > 1 && (
               <select
                 aria-label="Choose training day"
                 value={activeSession.id}
@@ -217,7 +249,7 @@ export function PublicAttendanceView({
                 }}
                 className="h-10 px-3 text-sm font-medium bg-white/95 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[240px] shrink-0"
               >
-                {state.sessions.map((s) => (
+                {activeSessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title} {s.locked ? '(Closed)' : '(Open)'}
                   </option>
@@ -323,6 +355,53 @@ export function PublicAttendanceView({
         </div>
       </section>
 
+      {/* Compact Lesson Notes & Replay card (shown only when saved for this class) */}
+      {hasLessonInfo && (
+        <section className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-700">
+              Class notes & resources
+            </div>
+            {activeSession.topic && (
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                {activeSession.topic}
+              </h2>
+            )}
+            {activeSession.notes && (
+              <p className="text-sm text-slate-600 whitespace-pre-line leading-relaxed">
+                {activeSession.notes}
+              </p>
+            )}
+          </div>
+          {(safeResourceUrl || safeRecordingUrl) && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {safeResourceUrl && (
+                <a
+                  href={safeResourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 text-teal-700" />
+                  <span>Slides / Notes</span>
+                </a>
+              )}
+              {safeRecordingUrl && (
+                <a
+                  href={safeRecordingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg whitespace-nowrap"
+                >
+                  <PlayCircle className="w-3.5 h-3.5" />
+                  <span>Watch replay</span>
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {feedback && (
         <div
           role="status"
@@ -385,7 +464,7 @@ export function PublicAttendanceView({
 
         <div className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span className="tabular-nums">
-            Season record ({state.sessions.length} {state.sessions.length === 1 ? 'week' : 'weeks'}):{' '}
+            Season record ({activeSessions.length} {activeSessions.length === 1 ? 'week' : 'weeks'}):{' '}
             <strong className="text-slate-900 font-semibold">
               {formatPercent(seasonSummary.overall.averageSessionPercent)}
             </strong>{' '}
@@ -394,12 +473,12 @@ export function PublicAttendanceView({
           <span className="tabular-nums">
             Attended all weeks:{' '}
             <strong className="text-emerald-700 font-semibold">
-              {seasonSummary.completedAll}/{state.students.length}
+              {seasonSummary.completedAll}/{activeStudents.length}
             </strong>
             <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
             75%+:{' '}
             <strong className="text-slate-900 font-semibold">
-              {seasonSummary.atLeast75}/{state.students.length}
+              {seasonSummary.atLeast75}/{activeStudents.length}
             </strong>
           </span>
         </div>
@@ -413,10 +492,10 @@ export function PublicAttendanceView({
             filteredStudents.map((student, idx) => {
               const rec = getRecord(activeSession, student.id);
               const studentSeason = seasonSummary.byStudent.get(student.id) ?? {
-                sessionsTotal: state.sessions.length,
+                sessionsTotal: activeSessions.length,
                 present: 0,
                 absent: 0,
-                unmarked: state.sessions.length,
+                unmarked: activeSessions.length,
                 attendancePercent: 0,
               };
               const seasonTone =
@@ -439,7 +518,13 @@ export function PublicAttendanceView({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                          <span className="font-semibold text-slate-900">{student.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setProfileStudentId(student.id)}
+                            className="font-semibold text-slate-900 hover:text-teal-700 underline-offset-2 hover:underline text-left cursor-pointer"
+                          >
+                            {student.name}
+                          </button>
                           <span className={`font-mono text-xs font-medium tabular-nums ${seasonTone}`}>
                             Season: {formatPercent(studentSeason.attendancePercent)} ({studentSeason.present}/{studentSeason.sessionsTotal})
                           </span>
@@ -574,6 +659,13 @@ export function PublicAttendanceView({
           )}
         </div>
       </section>
+
+      <MemberProfileDrawer
+        student={profileStudent}
+        sessions={state.sessions}
+        isAdmin={false}
+        onClose={() => setProfileStudentId(null)}
+      />
     </div>
   );
 }

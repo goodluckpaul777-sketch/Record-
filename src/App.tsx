@@ -10,6 +10,7 @@ import { SessionFormModal } from './components/SessionFormModal';
 import { SelfCheckInView } from './components/SelfCheckInView';
 import { LiveVideoView } from './components/LiveVideoView';
 import { COMPANY_LOGO_URL, COMPANY_NAME } from './lib/brand';
+import { getActiveSessions, getActiveStudents } from './utils/calculations';
 
 function readInitialQueryParams(): {
   sessionId: string | null;
@@ -52,10 +53,15 @@ export default function App() {
     bulkMark,
     addStudent,
     updateStudent,
+    setStudentArchived,
+    addProgressLog,
+    deleteProgressLog,
     deleteStudent,
     createSession,
     generateMonthFridays,
     updateSession,
+    setSessionArchived,
+    archiveOlderSessions,
     regenerateCode,
     verifyCheckInCode,
     selfCheckInRegister,
@@ -78,12 +84,14 @@ export default function App() {
 
   const activeSession = useMemo(() => {
     if (!state || state.sessions.length === 0) return null;
+    const activeList = getActiveSessions(state.sessions);
+    const pool = activeList.length > 0 ? activeList : state.sessions;
     if (selectedSessionId) {
-      const found = state.sessions.find((s) => s.id === selectedSessionId);
+      const found = pool.find((s) => s.id === selectedSessionId);
       if (found) return found;
     }
-    const latestOpen = [...state.sessions].reverse().find((s) => !s.locked);
-    return latestOpen ?? state.sessions[state.sessions.length - 1];
+    const latestOpen = [...pool].reverse().find((s) => !s.locked);
+    return latestOpen ?? pool[pool.length - 1];
   }, [selectedSessionId, state]);
 
   useEffect(() => {
@@ -369,6 +377,9 @@ export default function App() {
             onBulkMark={bulkMark}
             onAddStudent={addStudent}
             onUpdateStudent={updateStudent}
+            onSetStudentArchived={setStudentArchived}
+            onAddProgressLog={addProgressLog}
+            onDeleteProgressLog={deleteProgressLog}
             onDeleteStudent={deleteStudent}
             onGenerateMonth={generateMonthFridays}
             onToggleLock={(sessionId, locked) => updateSession(sessionId, { locked })}
@@ -376,6 +387,9 @@ export default function App() {
               updateSession(sessionId, { requireAccessCode })
             }
             onRegenerateCode={regenerateCode}
+            onSaveSessionNotes={(sessionId, payload) => updateSession(sessionId, payload)}
+            onSetSessionArchived={setSessionArchived}
+            onArchiveOlderSessions={archiveOlderSessions}
             onDeleteSession={async (sessionId) => {
               const ok = await deleteSession(sessionId);
               if (ok && selectedSessionId === sessionId) {
@@ -396,7 +410,7 @@ export default function App() {
             {COMPANY_NAME} · {state.programName} · {state.cohort}
           </span>
           <span>
-            {state.students.length} members · Updated{' '}
+            {getActiveStudents(state.students).length} members · Updated{' '}
             {new Date(state.updatedAt).toLocaleTimeString(undefined, {
               hour: '2-digit',
               minute: '2-digit',

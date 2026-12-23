@@ -1,12 +1,26 @@
 import { useMemo, useState } from 'react';
-import { CalendarPlus, Lock, Plus, Trash2, Unlock } from 'lucide-react';
-import type { AttendanceState } from '../types/attendance';
+import {
+  Archive,
+  CalendarPlus,
+  FileText,
+  Lock,
+  PlayCircle,
+  Plus,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
+import type { AttendanceState, TrainingSession } from '../types/attendance';
 import {
   calculateOverallStats,
   calculateSessionStats,
   formatDateWithDay,
   formatPercent,
+  getActiveSessions,
+  getActiveStudents,
+  isSessionOlderThanMonths,
+  normalizeSafeUrl,
 } from '../utils/calculations';
+import { SwipeableRow } from './SwipeableRow';
 
 interface SessionsViewProps {
   state: AttendanceState;
@@ -17,6 +31,17 @@ interface SessionsViewProps {
   onOpenNewSession: () => void;
   onGenerateMonth: (year: number, month: number) => Promise<number | null>;
   onToggleLock: (sessionId: string, locked: boolean) => Promise<boolean>;
+  onSaveNotes?: (
+    sessionId: string,
+    payload: {
+      topic: string;
+      notes: string;
+      resourceUrl: string | null;
+      recordingUrl: string | null;
+    }
+  ) => Promise<boolean>;
+  onArchiveSession?: (sessionId: string) => Promise<boolean>;
+  onArchiveOlder?: (months: number) => Promise<number | null>;
   onDeleteSession: (sessionId: string) => Promise<boolean>;
 }
 
@@ -34,24 +59,80 @@ export function SessionsView({
   onOpenNewSession,
   onGenerateMonth,
   onToggleLock,
+  onSaveNotes,
+  onArchiveSession,
+  onArchiveOlder,
   onDeleteSession,
 }: SessionsViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [monthValue, setMonthValue] = useState(currentMonthValue);
   const [genStatus, setGenStatus] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [archivingOlder, setArchivingOlder] = useState(false);
 
-  const studentIds = useMemo(() => state.students.map((s) => s.id), [state.students]);
+  // Inline Lesson Notes & Replay editor state (single click open/save)
+  const [notesForId, setNotesForId] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState({
+    topic: '',
+    notes: '',
+    resourceUrl: '',
+    recordingUrl: '',
+  });
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [notesMsg, setNotesMsg] = useState<string | null>(null);
+
+  const activeStudents = useMemo(() => getActiveStudents(state.students), [state.students]);
+  const activeSessions = useMemo(() => getActiveSessions(state.sessions), [state.sessions]);
+  const studentIds = useMemo(() => activeStudents.map((s) => s.id), [activeStudents]);
   const overall = useMemo(() => calculateOverallStats(state), [state]);
+
+  const olderSessions = useMemo(
+    () => activeSessions.filter((s) => isSessionOlderThanMonths(s.date, 5)),
+    [activeSessions]
+  );
 
   const sessionRows = useMemo(
     () =>
-      state.sessions.map((session) => ({
+      activeSessions.map((session) => ({
         session,
         stats: calculateSessionStats(session, studentIds),
       })),
-    [state.sessions, studentIds]
+    [activeSessions, studentIds]
   );
+
+  const openNotesEditor = (session: TrainingSession) => {
+    if (notesForId === session.id) {
+      setNotesForId(null);
+      setNotesMsg(null);
+      return;
+    }
+    setNotesForId(session.id);
+    setNotesMsg(null);
+    setNotesDraft({
+      topic: session.topic ?? '',
+      notes: session.notes ?? '',
+      resourceUrl: session.resourceUrl ?? '',
+      recordingUrl: session.recordingUrl ?? '',
+    });
+  };
+
+  const handleSaveNotes = async (sessionId: string) => {
+    if (!onSaveNotes || savingNotes) return;
+    setSavingNotes(true);
+    setNotesMsg(null);
+    const ok = await onSaveNotes(sessionId, {
+      topic: notesDraft.topic.trim(),
+      notes: notesDraft.notes.trim(),
+      resourceUrl: notesDraft.resourceUrl.trim() || null,
+      recordingUrl: notesDraft.recordingUrl.trim() || null,
+    });
+    setSavingNotes(false);
+    if (ok) {
+      setNotesMsg('Saved');
+      setTimeout(() => setNotesMsg(null), 2000);
+      setNotesForId(null);
+    }
+  };
 
   const handleGenerate = async () => {
     const [y, m] = monthValue.split('-').map(Number);
@@ -72,6 +153,20 @@ export function SessionsView({
     );
   };
 
+  const handleArchiveOlder = async () => {
+    if (!onArchiveOlder || archivingOlder) return;
+    setArchivingOlder(true);
+    const count = await onArchiveOlder(5);
+    setArchivingOlder(false);
+    if (count !== null) {
+      setGenStatus(
+        count > 0
+          ? `Moved ${count} ${count === 1 ? 'class' : 'classes'} older than 5 months to Archive.`
+          : 'No classes older than 5 months to archive.'
+      );
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -80,7 +175,7 @@ export function SessionsView({
             Weekly Friday attendance
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Once-a-week training every Friday of the month — compare attendance across First, Second, Third, and Fourth Week.
+            Save a topic, quick notes, slides, or replay link on any class. Swipe left to archive or right to delete on mobile.
           </p>
         </div>
 
@@ -93,6 +188,28 @@ export function SessionsView({
           <span>{isAdmin ? 'Add week' : 'Manage in Admin'}</span>
         </button>
       </div>
+
+      {isAdmin && olderSessions.length > 0 && onArchiveOlder && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+          <div className="flex items-start sm:items-center gap-2.5 text-sm text-amber-900">
+            <Archive className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>{olderSessions.length}</strong>{' '}
+              {olderSessions.length === 1 ? 'class is' : 'classes are'} older than 5 months. Archive to keep them safely for future reference without cluttering active progress.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={archivingOlder}
+            onClick={handleArchiveOlder}
+            className="h-9 px-3.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {archivingOlder
+              ? 'Archiving...'
+              : `Archive old classes (${olderSessions.length})`}
+          </button>
+        </div>
+      )}
 
       {isAdmin && (
         <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
@@ -126,7 +243,7 @@ export function SessionsView({
         </div>
       )}
 
-      {/* Overall Across All Weeks */}
+      {/* Overall Across Active Weeks */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 divide-x-0 sm:divide-x divide-slate-200 overflow-hidden">
         <div className="p-5">
           <div className="text-sm font-medium text-slate-500">Average across weeks</div>
@@ -134,7 +251,7 @@ export function SessionsView({
             {formatPercent(overall.averageSessionPercent)}
           </div>
           <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {state.sessions.length} Friday {state.sessions.length === 1 ? 'week' : 'weeks'}
+            {activeSessions.length} active Friday {activeSessions.length === 1 ? 'week' : 'weeks'}
           </div>
         </div>
 
@@ -172,191 +289,349 @@ export function SessionsView({
       </div>
 
       {/* Per-session bar comparison */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Attendance rate by week
-          </h2>
-          <span className="text-xs text-slate-500">
-            Present percentage calculated out of {state.students.length} enrolled students
-          </span>
-        </div>
+      {sessionRows.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Attendance rate by week
+            </h2>
+            <span className="text-xs text-slate-500">
+              Calculated out of {activeStudents.length} active members
+            </span>
+          </div>
 
-        <div className="space-y-4">
-          {sessionRows.map(({ session, stats }) => {
-            const presentWidth = stats.total > 0 ? (stats.present / stats.total) * 100 : 0;
-            const absentWidth = stats.total > 0 ? (stats.absent / stats.total) * 100 : 0;
-            return (
-              <div key={session.id} className="space-y-1.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => onOpenSession(session.id)}
-                      className="font-medium text-slate-900 hover:text-teal-700 truncate cursor-pointer text-left"
-                    >
-                      {session.title}
-                    </button>
-                    <span className="text-xs text-slate-500 tabular-nums shrink-0">
-                      {formatDateWithDay(session.date)}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-3 shrink-0">
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {stats.present} present · {stats.absent} absent
-                      {stats.unmarked > 0 ? ` · ${stats.unmarked} unmarked` : ''}
-                    </span>
-                    <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums w-14 text-right">
-                      {formatPercent(stats.attendancePercent)}
-                    </span>
-                  </div>
-                </div>
-                <div className="h-3 w-full bg-slate-100 rounded-md overflow-hidden flex">
-                  <div
-                    className="h-full bg-teal-700 transition-[width] duration-200"
-                    style={{ width: `${presentWidth}%` }}
-                    title={`Present: ${stats.present}`}
-                  />
-                  <div
-                    className="h-full bg-red-600 transition-[width] duration-200"
-                    style={{ width: `${absentWidth}%` }}
-                    title={`Absent: ${stats.absent}`}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-5 pt-2 text-xs text-slate-600">
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3 h-2.5 bg-teal-700 rounded-[2px]" aria-hidden="true" />
-            Present
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3 h-2.5 bg-red-600 rounded-[2px]" aria-hidden="true" />
-            Absent
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3 h-2.5 bg-slate-200 rounded-[2px]" aria-hidden="true" />
-            Unmarked
-          </span>
-        </div>
-      </section>
-
-      {/* Detailed table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                <th className="py-3 pl-5 pr-3">Week</th>
-                <th className="py-3 px-3">Friday date & time</th>
-                <th className="py-3 px-3">Location</th>
-                <th className="py-3 px-3 text-right">Present</th>
-                <th className="py-3 px-3 text-right">Absent</th>
-                <th className="py-3 px-3 text-right">Unmarked</th>
-                <th className="py-3 px-3 text-right">Attendance %</th>
-                <th className="py-3 px-3">Status</th>
-                <th className="py-3 pl-3 pr-5 text-right no-print">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {sessionRows.map(({ session, stats }) => (
-                <tr
-                  key={session.id}
-                  className={
-                    session.id === activeSessionId
-                      ? 'bg-teal-50/40'
-                      : 'hover:bg-slate-50/80'
-                  }
-                >
-                  <td className="py-3.5 pl-5 pr-3">
-                    <div className="font-medium text-slate-900">{session.title}</div>
-                    <div className="text-xs text-slate-500">{session.instructor}</div>
-                  </td>
-                  <td className="py-3.5 px-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                    <div>{formatDateWithDay(session.date)}</div>
-                    <div className="text-slate-400">
-                      {session.startTime}–{session.endTime}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-3 text-slate-600">{session.location}</td>
-                  <td className="py-3.5 px-3 text-right font-mono font-medium text-emerald-700 tabular-nums">
-                    {stats.present}
-                  </td>
-                  <td className="py-3.5 px-3 text-right font-mono font-medium text-red-700 tabular-nums">
-                    {stats.absent}
-                  </td>
-                  <td className="py-3.5 px-3 text-right font-mono text-slate-600 tabular-nums">
-                    {stats.unmarked}
-                  </td>
-                  <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                    {formatPercent(stats.attendancePercent)}
-                  </td>
-                  <td className="py-3.5 px-3 text-xs text-slate-600 whitespace-nowrap">
-                    {session.locked ? 'Locked' : 'Open'}
-                  </td>
-                  <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap no-print">
-                    <div className="inline-flex items-center gap-3">
+          <div className="space-y-4">
+            {sessionRows.map(({ session, stats }) => {
+              const presentWidth = stats.total > 0 ? (stats.present / stats.total) * 100 : 0;
+              const absentWidth = stats.total > 0 ? (stats.absent / stats.total) * 100 : 0;
+              return (
+                <div key={session.id} className="space-y-1.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                    <div className="flex items-center gap-2 min-w-0">
                       <button
                         type="button"
                         onClick={() => onOpenSession(session.id)}
-                        className="text-xs font-medium text-teal-700 hover:text-teal-900 cursor-pointer"
+                        className="font-medium text-slate-900 hover:text-teal-700 truncate cursor-pointer text-left"
                       >
-                        Open
+                        {session.title}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => (isAdmin ? onToggleLock(session.id, !session.locked) : onOpenAdmin())}
-                        aria-label={session.locked ? `Unlock ${session.title}` : `Lock ${session.title}`}
-                        title={isAdmin ? (session.locked ? 'Unlock week' : 'Lock week') : 'Admin sign-in required'}
-                        className="text-slate-500 hover:text-slate-900 cursor-pointer"
-                      >
-                        {session.locked ? (
-                          <Unlock className="w-4 h-4" />
-                        ) : (
-                          <Lock className="w-4 h-4" />
-                        )}
-                      </button>
-                      {isAdmin && state.sessions.length > 1 && (
-                        confirmDeleteId === session.id ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await onDeleteSession(session.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="font-medium text-red-700 hover:text-red-900 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-slate-500 hover:text-slate-800 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
+                      <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                        {formatDateWithDay(session.date)}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-3 shrink-0">
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {stats.present} present · {stats.absent} absent
+                        {stats.unmarked > 0 ? ` · ${stats.unmarked} unmarked` : ''}
+                      </span>
+                      <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums w-14 text-right">
+                        {formatPercent(stats.attendancePercent)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="h-3 w-full bg-slate-100 rounded-md overflow-hidden flex">
+                    <div
+                      className="h-full bg-teal-700 transition-[width] duration-200"
+                      style={{ width: `${presentWidth}%` }}
+                      title={`Present: ${stats.present}`}
+                    />
+                    <div
+                      className="h-full bg-red-600 transition-[width] duration-200"
+                      style={{ width: `${absentWidth}%` }}
+                      title={`Absent: ${stats.absent}`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Weeks List with inline Notes & Links + Swipe actions */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Active classes & lesson notes ({sessionRows.length})
+          </h2>
+          {notesMsg && (
+            <span className="text-xs font-medium text-emerald-700">{notesMsg}</span>
+          )}
+        </div>
+
+        <div className="divide-y divide-slate-100">
+          {sessionRows.length === 0 ? (
+            <p className="py-10 px-5 text-center text-sm text-slate-500">
+              No active classes. Restore a class from the Archive tab or add a new week.
+            </p>
+          ) : (
+            sessionRows.map(({ session, stats }) => {
+              const isEditingNotes = notesForId === session.id;
+              const safeResource = normalizeSafeUrl(session.resourceUrl);
+              const safeRecording = normalizeSafeUrl(session.recordingUrl);
+              const hasNotes = Boolean(
+                session.topic?.trim() || session.notes?.trim() || safeResource || safeRecording
+              );
+
+              return (
+                <SwipeableRow
+                  key={session.id}
+                  disabled={!isAdmin || isEditingNotes || confirmDeleteId === session.id}
+                  onSwipeLeft={
+                    isAdmin && onArchiveSession
+                      ? () => {
+                          void onArchiveSession(session.id);
+                        }
+                      : undefined
+                  }
+                  onSwipeRight={
+                    isAdmin && state.sessions.length > 1
+                      ? () => setConfirmDeleteId(session.id)
+                      : undefined
+                  }
+                >
+                  <div
+                    className={`px-5 py-4 ${
+                      session.id === activeSessionId ? 'bg-teal-50/40' : 'hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{session.title}</span>
+                          {session.locked && (
+                            <span className="text-[11px] font-medium px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded">
+                              Locked
+                            </span>
+                          )}
+                          <span className="font-mono text-xs font-semibold text-teal-800 tabular-nums">
+                            {formatPercent(stats.attendancePercent)} ({stats.present}/{stats.total})
                           </span>
-                        ) : (
+                        </div>
+
+                        <div className="text-xs text-slate-500 tabular-nums">
+                          {formatDateWithDay(session.date)} · {session.startTime}–{session.endTime} ·{' '}
+                          {session.location}
+                        </div>
+
+                        {hasNotes && !isEditingNotes && (
+                          <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            {session.topic && (
+                              <span className="text-slate-800 font-medium">
+                                Topic: {session.topic}
+                              </span>
+                            )}
+                            {safeResource && (
+                              <a
+                                href={safeResource}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-900"
+                              >
+                                <FileText className="w-3 h-3" />
+                                <span>Slides</span>
+                              </a>
+                            )}
+                            {safeRecording && (
+                              <a
+                                href={safeRecording}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-900"
+                              >
+                                <PlayCircle className="w-3 h-3" />
+                                <span>Replay</span>
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0 no-print">
+                        <button
+                          type="button"
+                          onClick={() => onOpenSession(session.id)}
+                          className="h-8 px-3 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                        >
+                          Open
+                        </button>
+
+                        {isAdmin && onSaveNotes && (
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(session.id)}
-                            aria-label={`Delete ${session.title}`}
-                            className="text-slate-400 hover:text-red-700 cursor-pointer"
+                            onClick={() => openNotesEditor(session)}
+                            className={`inline-flex items-center gap-1 h-8 px-3 text-xs font-medium rounded-lg border cursor-pointer ${
+                              isEditingNotes
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>{hasNotes ? 'Edit notes' : 'Add notes'}</span>
                           </button>
-                        )
-                      )}
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isAdmin ? onToggleLock(session.id, !session.locked) : onOpenAdmin()
+                          }
+                          aria-label={
+                            session.locked ? `Unlock ${session.title}` : `Lock ${session.title}`
+                          }
+                          title={session.locked ? 'Unlock week' : 'Lock week'}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          {session.locked ? (
+                            <Unlock className="w-4 h-4" />
+                          ) : (
+                            <Lock className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        {isAdmin && onArchiveSession && (
+                          <button
+                            type="button"
+                            onClick={() => onArchiveSession(session.id)}
+                            aria-label={`Archive ${session.title}`}
+                            title="Archive class"
+                            className="p-1.5 text-slate-400 hover:text-amber-700 cursor-pointer"
+                          >
+                            <Archive className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {isAdmin &&
+                          state.sessions.length > 1 &&
+                          (confirmDeleteId === session.id ? (
+                            <span className="inline-flex items-center gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteSession(session.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="font-semibold text-red-700 hover:text-red-900 cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(session.id)}
+                              aria-label={`Delete ${session.title}`}
+                              title="Delete class"
+                              className="p-1.5 text-slate-400 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ))}
+                      </div>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+                    {/* Inline Lesson Vault Editor */}
+                    {isAdmin && isEditingNotes && (
+                      <div className="mt-4 pt-4 border-t border-slate-200 space-y-3" data-no-swipe>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-slate-600 mb-1">
+                              Class topic
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={notesDraft.topic}
+                              onChange={(e) =>
+                                setNotesDraft((prev) => ({ ...prev, topic: e.target.value }))
+                              }
+                              placeholder="e.g., Core strength & endurance drills"
+                              className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-slate-600 mb-1">
+                              Slides / Resource link (optional)
+                            </label>
+                            <input
+                              type="url"
+                              maxLength={500}
+                              value={notesDraft.resourceUrl}
+                              onChange={(e) =>
+                                setNotesDraft((prev) => ({ ...prev, resourceUrl: e.target.value }))
+                              }
+                              placeholder="https://drive.google.com/..."
+                              className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-slate-600 mb-1">
+                              Quick summary / takeaway notes
+                            </label>
+                            <textarea
+                              rows={2}
+                              maxLength={2000}
+                              value={notesDraft.notes}
+                              onChange={(e) =>
+                                setNotesDraft((prev) => ({ ...prev, notes: e.target.value }))
+                              }
+                              placeholder="Key points covered or homework for next Friday..."
+                              className="w-full p-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700 resize-y"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-slate-600 mb-1">
+                              Replay / Recording link (optional)
+                            </label>
+                            <input
+                              type="url"
+                              maxLength={500}
+                              value={notesDraft.recordingUrl}
+                              onChange={(e) =>
+                                setNotesDraft((prev) => ({
+                                  ...prev,
+                                  recordingUrl: e.target.value,
+                                }))
+                              }
+                              placeholder="https://meet.google.com/... or Drive replay link"
+                              className="w-full h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                            />
+                            <div className="mt-2.5 flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setNotesForId(null)}
+                                className="h-9 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingNotes}
+                                onClick={() => handleSaveNotes(session.id)}
+                                className="h-9 px-4 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                              >
+                                {savingNotes ? 'Saving...' : 'Save notes'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </SwipeableRow>
+              );
+            })
+          )}
         </div>
       </section>
     </div>

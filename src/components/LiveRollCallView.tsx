@@ -30,6 +30,8 @@ import {
   formatRealTimeStamp,
   formatTelHref,
   formatTrainingDayShort,
+  getActiveSessions,
+  getActiveStudents,
   getRecord,
   toDatetimeLocalValue,
 } from '../utils/calculations';
@@ -63,6 +65,7 @@ interface LiveRollCallViewProps {
   onToggleLock: (sessionId: string, locked: boolean) => Promise<boolean>;
   onToggleRequireCode: (sessionId: string, requireAccessCode: boolean) => Promise<boolean>;
   onRegenerateCode: (sessionId: string) => Promise<string | null>;
+  onOpenProfile?: (studentId: string) => void;
 }
 
 export function LiveRollCallView({
@@ -84,6 +87,7 @@ export function LiveRollCallView({
   onToggleLock,
   onToggleRequireCode,
   onRegenerateCode,
+  onOpenProfile,
 }: LiveRollCallViewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterStatus>('all');
@@ -115,7 +119,10 @@ export function LiveRollCallView({
     setCodeInput('');
   };
 
-  const studentIds = useMemo(() => state.students.map((s) => s.id), [state.students]);
+  const activeStudents = useMemo(() => getActiveStudents(state.students), [state.students]);
+  const activeSessions = useMemo(() => getActiveSessions(state.sessions), [state.sessions]);
+
+  const studentIds = useMemo(() => activeStudents.map((s) => s.id), [activeStudents]);
   const stats = useMemo(
     () => calculateSessionStats(activeSession, studentIds),
     [activeSession, studentIds]
@@ -123,7 +130,7 @@ export function LiveRollCallView({
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return state.students.filter((student) => {
+    return activeStudents.filter((student) => {
       const rec = getRecord(activeSession, student.id);
       if (filter !== 'all' && rec.status !== filter) return false;
       if (!q) return true;
@@ -134,16 +141,16 @@ export function LiveRollCallView({
         rec.note.toLowerCase().includes(q)
       );
     });
-  }, [activeSession, filter, search, state.students]);
+  }, [activeSession, activeStudents, filter, search]);
 
   const absentees = useMemo(
-    () => state.students.filter((s) => getRecord(activeSession, s.id).status === 'absent'),
-    [activeSession, state.students]
+    () => activeStudents.filter((s) => getRecord(activeSession, s.id).status === 'absent'),
+    [activeSession, activeStudents]
   );
 
   const unmarkedStudents = useMemo(
-    () => state.students.filter((s) => getRecord(activeSession, s.id).status === 'unmarked'),
-    [activeSession, state.students]
+    () => activeStudents.filter((s) => getRecord(activeSession, s.id).status === 'unmarked'),
+    [activeSession, activeStudents]
   );
 
   const getDraftKey = (studentId: string) => `${activeSession.id}:${studentId}`;
@@ -287,7 +294,7 @@ export function LiveRollCallView({
             }}
             className="h-10 px-3 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[260px]"
           >
-            {state.sessions.map((s) => (
+            {activeSessions.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title}
               </option>
@@ -518,16 +525,16 @@ export function LiveRollCallView({
                 {filteredStudents.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 px-4 text-center text-slate-500">
-                      {state.students.length === 0
+                      {activeStudents.length === 0
                         ? 'No students enrolled yet. Add members from the Admin Portal.'
                         : 'No students match your current search or status filter.'}
                     </td>
                   </tr>
                 ) : (
                   filteredStudents.map((student) => {
-                    const globalIndex = state.students.findIndex((s) => s.id === student.id) + 1;
+                    const globalIndex = activeStudents.findIndex((s) => s.id === student.id) + 1;
                     const rec = getRecord(activeSession, student.id);
-                    const studentSeason = calculateStudentStats(student.id, state.sessions);
+                    const studentSeason = calculateStudentStats(student.id, activeSessions);
                     const seasonTone =
                       studentSeason.present === 0 && studentSeason.absent === 0
                         ? 'text-slate-400'
@@ -550,7 +557,17 @@ export function LiveRollCallView({
                         </td>
                         <td className="py-3 px-3 align-top">
                           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <span className="font-semibold text-slate-900">{student.name}</span>
+                            {onOpenProfile ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProfile(student.id)}
+                                className="font-semibold text-slate-900 hover:text-teal-700 hover:underline underline-offset-2 text-left cursor-pointer"
+                              >
+                                {student.name}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-900">{student.name}</span>
+                            )}
                             <span className={`font-mono text-[11px] font-medium tabular-nums ${seasonTone}`}>
                               {formatPercent(studentSeason.attendancePercent)} ({studentSeason.present}/{studentSeason.sessionsTotal})
                             </span>
@@ -735,7 +752,7 @@ export function LiveRollCallView({
                         </td>
                         <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap align-top no-print">
                           {rowCanMark ? (
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => {

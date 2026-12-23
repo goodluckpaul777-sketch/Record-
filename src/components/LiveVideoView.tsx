@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Check, Copy, ExternalLink, Video } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Check, Copy, ExternalLink, PlayCircle, Video } from 'lucide-react';
 import type { AttendanceState, TrainingSession } from '../types/attendance';
-import { formatDateWithDay } from '../utils/calculations';
+import { formatDateWithDay, getActiveSessions, normalizeSafeUrl } from '../utils/calculations';
 import { GoogleMeetCard } from './GoogleMeetCard';
 
 interface LiveVideoViewProps {
@@ -23,6 +23,7 @@ export function LiveVideoView({
   onSaveMeet,
 }: LiveVideoViewProps) {
   const [copiedPage, setCopiedPage] = useState(false);
+  const activeSessions = useMemo(() => getActiveSessions(state.sessions), [state.sessions]);
 
   const handleCopyPageLink = async () => {
     const base =
@@ -59,14 +60,14 @@ export function LiveVideoView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {state.sessions.length > 1 && (
+          {activeSessions.length > 1 && (
             <select
               aria-label="Choose training week"
               value={activeSession.id}
               onChange={(e) => onSelectSession(e.target.value)}
               className="h-10 px-3 text-sm font-medium bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[240px]"
             >
-              {state.sessions.map((s) => (
+              {activeSessions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.title}
                 </option>
@@ -93,7 +94,7 @@ export function LiveVideoView({
       />
 
       {/* Weekly Google Meet Links List */}
-      {state.sessions.length > 1 && (
+      {activeSessions.length > 1 && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200">
             <h2 className="font-display text-base font-semibold text-slate-900">
@@ -105,8 +106,9 @@ export function LiveVideoView({
           </div>
 
           <div className="divide-y divide-slate-100">
-            {state.sessions.map((s) => {
+            {activeSessions.map((s) => {
               const isSelected = s.id === activeSession.id;
+              const safeReplay = normalizeSafeUrl(s.recordingUrl);
               return (
                 <div
                   key={s.id}
@@ -125,7 +127,18 @@ export function LiveVideoView({
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {safeReplay && (
+                      <a
+                        href={safeReplay}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 whitespace-nowrap"
+                      >
+                        <PlayCircle className="w-3.5 h-3.5" />
+                        <span>Replay</span>
+                      </a>
+                    )}
                     {s.meetUrl ? (
                       <>
                         {s.meetCode && (
