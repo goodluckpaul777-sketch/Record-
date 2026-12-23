@@ -69,3 +69,12 @@ alter table public.student_private_details enable row level security;
 alter table public.training_sessions enable row level security;
 alter table public.attendance_records enable row level security;
 alter table public.admin_credentials enable row level security;
+
+grant all on table public.app_settings to service_role;
+grant all on table public.students to service_role;
+grant all on table public.student_private_details to service_role;
+grant all on table public.training_sessions to service_role;
+grant all on table public.attendance_records to service_role;
+grant all on table public.admin_credentials to service_role;
+
+notify pgrst, 'reload schema';

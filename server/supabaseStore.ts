@@ -92,6 +92,15 @@ function getClient(): SupabaseClient | null {
       persistSession: false,
       autoRefreshToken: false,
     },
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(6000);
+        const signal = init?.signal
+          ? AbortSignal.any([init.signal, timeoutSignal])
+          : timeoutSignal;
+        return fetch(input, { ...init, signal });
+      },
+    },
   });
   return cachedClient;
 }

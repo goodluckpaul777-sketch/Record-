@@ -1379,32 +1379,35 @@ async function hydrateFromSupabase(): Promise<void> {
     return;
   }
 
-  const hasEnvPin = Boolean(process.env.ADMIN_PASSCODE?.trim() && process.env.ADMIN_PASSCODE.trim().length >= 4);
-  if (!hasEnvPin) {
-    const remoteCreds = await loadAdminCredsFromSupabase();
-    if (remoteCreds) {
-      adminCreds = remoteCreds;
-    } else if (adminCreds) {
-      await syncAdminCredsToSupabase(adminCreds);
+  try {
+    const hasEnvPin = Boolean(process.env.ADMIN_PASSCODE?.trim() && process.env.ADMIN_PASSCODE.trim().length >= 4);
+    if (!hasEnvPin) {
+      const remoteCreds = await loadAdminCredsFromSupabase();
+      if (remoteCreds) {
+        adminCreds = remoteCreds;
+      } else if (adminCreds) {
+        await syncAdminCredsToSupabase(adminCreds);
+      }
     }
-  }
 
-  const remote = await loadStateFromSupabase();
-  if (remote.state) {
-    state = remote.state;
-    saveState(state, false);
-    console.log('Loaded Record Secure attendance data from Supabase.');
-  } else if (remote.ready) {
-    const ok = await syncStateToSupabase(state);
-    if (ok) {
-      console.log('Initialized empty Supabase tables with Record Secure attendance data.');
+    const remote = await loadStateFromSupabase();
+    if (remote.state) {
+      state = remote.state;
+      saveState(state, false);
+      broadcastEvent('state', { state: getPublicState(), viewers: clients.size });
+      console.log('Loaded Record Secure attendance data from Supabase.');
+    } else if (remote.ready) {
+      const ok = await syncStateToSupabase(state);
+      if (ok) {
+        console.log('Initialized empty Supabase tables with Record Secure attendance data.');
+      }
     }
+  } catch (err) {
+    console.warn('Supabase startup hydration failed — continuing with local storage:', err);
   }
 }
 
 async function startServer() {
-  await hydrateFromSupabase();
-
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1420,8 +1423,15 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Record Secure server listening on http://localhost:${PORT}`);
+    // Hydrate from Supabase after binding port 3000 so startup/pre-warming never blocks.
+    void hydrateFromSupabase();
+  });
+
+  server.on('error', (err) => {
+    console.error('Record Secure HTTP server error:', err);
+    process.exit(1);
   });
 }
 
