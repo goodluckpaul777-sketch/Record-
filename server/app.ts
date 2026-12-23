@@ -10,7 +10,7 @@ import {
   loadStateFromSupabase,
   syncAdminCredsToSupabase,
   syncStateToSupabase,
-} from './supabaseStore';
+} from './supabaseStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -660,7 +660,11 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
         next();
         return;
       }
-      await hydrateFromSupabase();
+      try {
+        await hydrateFromSupabase();
+      } catch (err) {
+        console.warn('Serverless hydration skipped:', err);
+      }
       next();
     });
   }
