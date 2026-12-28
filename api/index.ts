@@ -83,6 +83,21 @@ interface AdminCredentials {
   updatedAt: string;
 }
 
+interface AppUser {
+  id: string;
+  name: string;
+  nameKey: string;
+  salt: string;
+  hash: string;
+  createdAt: string;
+}
+
+interface PublicAppUser {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 // ---------------------------------------------------------------------------
 // Supabase persistence helpers (self-contained — zero relative imports)
 // ---------------------------------------------------------------------------
@@ -196,6 +211,79 @@ function isMissingSchemaError(err: { code?: string; message?: string } | null | 
     msg.includes('could not find the') ||
     msg.includes('schema cache')
   );
+}
+
+async function loadUsersFromSupabase(): Promise<{
+  users: AppUser[];
+  ready: boolean;
+  missingTable: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { users: [], ready: false, missingTable: false };
+  try {
+    const { data, error } = await client
+      .from('app_users')
+      .select('id, name, name_key, salt, hash, created_at')
+      .order('created_at', { ascending: true });
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        warnSupabaseThrottled(
+          'app_users table is missing in Supabase. Run supabase/migrations/20261223_app_users.sql in Supabase SQL Editor.'
+        );
+        return { users: [], ready: false, missingTable: true };
+      }
+      warnSupabaseThrottled('Could not load user accounts from Supabase.', error.message);
+      return { users: [], ready: false, missingTable: false };
+    }
+    const users: AppUser[] = (data ?? []).map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      nameKey: String(row.name_key),
+      salt: String(row.salt),
+      hash: String(row.hash),
+      createdAt: String(row.created_at || new Date().toISOString()),
+    }));
+    return { users, ready: true, missingTable: false };
+  } catch (err) {
+    warnSupabaseThrottled('Supabase user accounts read failed.', err);
+    return { users: [], ready: false, missingTable: false };
+  }
+}
+
+async function upsertUserToSupabase(user: AppUser): Promise<{
+  ok: boolean;
+  duplicate?: boolean;
+  missingTable?: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false };
+  try {
+    const { error } = await client.from('app_users').insert({
+      id: user.id,
+      name: user.name,
+      name_key: user.nameKey,
+      salt: user.salt,
+      hash: user.hash,
+      created_at: user.createdAt,
+    });
+    if (error) {
+      if (String(error.code ?? '') === '23505') {
+        return { ok: false, duplicate: true };
+      }
+      if (isMissingSchemaError(error)) {
+        warnSupabaseThrottled(
+          'app_users table is missing in Supabase. Run supabase/migrations/20261223_app_users.sql in Supabase SQL Editor.'
+        );
+        return { ok: false, missingTable: true };
+      }
+      warnSupabaseThrottled('Could not save user account to Supabase.', error.message);
+      return { ok: false };
+    }
+    return { ok: true };
+  } catch (err) {
+    warnSupabaseThrottled('Supabase user account write failed.', err);
+    return { ok: false };
+  }
 }
 
 async function loadStateFromSupabase(): Promise<{
@@ -565,7 +653,9 @@ const VALID_STATUSES: ReadonlySet<string> = new Set(['present', 'absent', 'unmar
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'attendance.json');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
+const USER_FILE = path.join(DATA_DIR, 'users.json');
 const ADMIN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const USER_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth'];
 
 const DEFAULT_PHONES: Record<string, string> = {
@@ -650,6 +740,70 @@ function verifyAdminToken(token: string, creds: AdminCredentials | null): boolea
   } catch {
     return false;
   }
+}
+
+function normalizeUserNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function toPublicUser(user: AppUser): PublicAppUser {
+  return {
+    id: user.id,
+    name: user.name,
+    createdAt: user.createdAt,
+  };
+}
+
+function deriveUserTokenSecret(user: AppUser): string {
+  const extra = process.env.USER_TOKEN_SECRET?.trim() || process.env.ADMIN_TOKEN_SECRET?.trim() || '';
+  return `${user.id}:${user.hash}:${user.salt}:${extra}`;
+}
+
+function createUserToken(user: AppUser): string {
+  const now = Date.now();
+  const payload = Buffer.from(
+    JSON.stringify({ uid: user.id, iat: now, exp: now + USER_TOKEN_TTL_MS, v: 1 })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', deriveUserTokenSecret(user))
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyUserToken(token: string, usersList: AppUser[]): AppUser | null {
+  if (!token || usersList.length === 0) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  let parsed: { uid?: string; exp?: number };
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      uid?: string;
+      exp?: number;
+    };
+  } catch {
+    return null;
+  }
+  if (!parsed.uid || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+    return null;
+  }
+  const user = usersList.find((u) => u.id === parsed.uid);
+  if (!user) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', deriveUserTokenSecret(user))
+    .update(payloadB64)
+    .digest('base64url');
+
+  const a = Buffer.from(sigB64);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || a.length === 0) return null;
+  if (!crypto.timingSafeEqual(a, b)) return null;
+
+  return user;
 }
 
 function parseValidTimestamp(raw: unknown): string | null {
@@ -885,8 +1039,25 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     return null;
   };
 
+  const loadLocalUsers = (): AppUser[] => {
+    if (serverless) return [];
+    try {
+      if (fs.existsSync(USER_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(USER_FILE, 'utf-8')) as AppUser[];
+        if (Array.isArray(parsed)) {
+          return parsed.filter((u) => u && u.id && u.name && u.nameKey && u.salt && u.hash);
+        }
+      }
+    } catch (err) {
+      console.warn('Could not read local users file.', err);
+    }
+    return [];
+  };
+
   let adminCreds: AdminCredentials | null = loadLocalAdminCreds();
+  let users: AppUser[] = loadLocalUsers();
   const revokedTokens = new Set<string>();
+  const revokedUserTokens = new Set<string>();
   const loginAttempts = new Map<string, AttemptRecord>();
 
   let supabaseWriteQueue: Promise<unknown> = Promise.resolve();
@@ -937,6 +1108,18 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       } else {
         void syncAdminCredsToSupabase(creds);
       }
+    }
+  };
+
+  const saveUsersToDisk = (list: AppUser[]): void => {
+    if (serverless) return;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmpFile = `${USER_FILE}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2), 'utf-8');
+      fs.renameSync(tmpFile, USER_FILE);
+    } catch (err) {
+      console.error('Failed to persist user accounts to disk:', err);
     }
   };
 
@@ -1092,6 +1275,20 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
         }
       }
 
+      const remoteUsers = await loadUsersFromSupabase();
+      if (remoteUsers.ready) {
+        if (remoteUsers.users.length > 0) {
+          users = remoteUsers.users;
+          saveUsersToDisk(users);
+        } else if (users.length > 0 && !serverless) {
+          for (const localUser of users) {
+            await upsertUserToSupabase(localUser);
+          }
+        } else if (serverless) {
+          users = [];
+        }
+      }
+
       const remote = await loadStateFromSupabase();
       if (remote.state) {
         state = remote.state;
@@ -1153,6 +1350,13 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     const token = extractBearerToken(req);
     if (!token || revokedTokens.has(token)) return false;
     return verifyAdminToken(token, adminCreds);
+  };
+
+  const getAuthenticatedUser = (req: Request): PublicAppUser | null => {
+    const token = extractBearerToken(req);
+    if (!token || revokedUserTokens.has(token)) return null;
+    const matched = verifyUserToken(token, users);
+    return matched ? toPublicUser(matched) : null;
   };
 
   const requireAdmin = (req: Request, res: Response, next: () => void): void => {
@@ -1236,6 +1440,124 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       clients.delete(res);
       broadcastEvent('presence', { viewers: clients.size });
     });
+  });
+
+  app.get('/api/auth/status', (req: Request, res: Response) => {
+    const currentUser = getAuthenticatedUser(req);
+    res.json({
+      hasUsers: users.length > 0,
+      authenticated: Boolean(currentUser),
+      user: currentUser,
+    });
+  });
+
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
+    const limitKey = getClientKey(req, 'user-register');
+    if (isRateLimited(limitKey)) {
+      res
+        .status(429)
+        .json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+      return;
+    }
+
+    const name = sanitizeString(req.body?.name, 60);
+    const password = sanitizeString(req.body?.password, 100);
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    const nameKey = normalizeUserNameKey(name);
+    if (users.some((u) => u.nameKey === nameKey)) {
+      res.status(409).json({
+        error: 'An account with that name already exists. Please sign in instead.',
+      });
+      return;
+    }
+
+    const { salt, hash } = hashPasscode(password);
+    const newUser: AppUser = {
+      id: `usr-${crypto.randomUUID()}`,
+      name,
+      nameKey,
+      salt,
+      hash,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (isSupabaseConfigured()) {
+      const savedRemote = await upsertUserToSupabase(newUser);
+      if (savedRemote.duplicate) {
+        res.status(409).json({
+          error: 'An account with that name already exists. Please sign in instead.',
+        });
+        return;
+      }
+      if (!savedRemote.ok && serverless) {
+        res.status(savedRemote.missingTable ? 503 : 500).json({
+          error: savedRemote.missingTable
+            ? 'User accounts table is not set up in Supabase yet. Run the SQL snippet in Supabase SQL Editor first.'
+            : 'Could not save your account to Supabase. Please try again.',
+        });
+        return;
+      }
+    }
+
+    users.push(newUser);
+    saveUsersToDisk(users);
+    clearLoginFailures(limitKey);
+
+    const token = createUserToken(newUser);
+    res.status(201).json({
+      token,
+      hasUsers: true,
+      authenticated: true,
+      user: toPublicUser(newUser),
+    });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const limitKey = getClientKey(req, 'user-login');
+    if (isRateLimited(limitKey)) {
+      res
+        .status(429)
+        .json({ error: 'Too many failed attempts. Please wait a few minutes and try again.' });
+      return;
+    }
+
+    const name = sanitizeString(req.body?.name, 60);
+    const password = sanitizeString(req.body?.password, 100);
+    if (!name || !password) {
+      res.status(400).json({ error: 'Please enter both your name and password.' });
+      return;
+    }
+
+    const nameKey = normalizeUserNameKey(name);
+    const matched = users.find((u) => u.nameKey === nameKey);
+    if (!matched || !verifyPasscode(password, { salt: matched.salt, hash: matched.hash, updatedAt: matched.createdAt })) {
+      recordLoginFailure(limitKey);
+      res.status(401).json({ error: 'Incorrect name or password.' });
+      return;
+    }
+
+    clearLoginFailures(limitKey);
+    const token = createUserToken(matched);
+    res.json({
+      token,
+      hasUsers: true,
+      authenticated: true,
+      user: toPublicUser(matched),
+    });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) revokedUserTokens.add(token);
+    res.json({ ok: true });
   });
 
   app.get('/api/admin/status', (req: Request, res: Response) => {

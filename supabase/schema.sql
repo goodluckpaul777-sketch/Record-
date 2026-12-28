@@ -80,6 +80,15 @@ create table if not exists public.admin_credentials (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.app_users (
+  id text primary key,
+  name text not null,
+  name_key text not null unique,
+  salt text not null,
+  hash text not null,
+  created_at timestamptz not null default now()
+);
+
 alter table public.students add column if not exists archived boolean not null default false;
 alter table public.students add column if not exists archived_at timestamptz;
 alter table public.training_sessions add column if not exists topic text not null default '';
@@ -96,6 +105,7 @@ alter table public.student_progress_logs enable row level security;
 alter table public.training_sessions enable row level security;
 alter table public.attendance_records enable row level security;
 alter table public.admin_credentials enable row level security;
+alter table public.app_users enable row level security;
 
 grant all on table public.app_settings to service_role;
 grant all on table public.students to service_role;
@@ -104,5 +114,6 @@ grant all on table public.student_progress_logs to service_role;
 grant all on table public.training_sessions to service_role;
 grant all on table public.attendance_records to service_role;
 grant all on table public.admin_credentials to service_role;
+grant all on table public.app_users to service_role;
 
 notify pgrst, 'reload schema';

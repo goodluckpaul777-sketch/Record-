@@ -28,6 +28,20 @@ interface AdminStatusPayload {
   error?: string;
 }
 
+export interface AppUserProfile {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+interface UserAuthPayload {
+  hasUsers: boolean;
+  authenticated: boolean;
+  user: AppUserProfile | null;
+  token?: string;
+  error?: string;
+}
+
 const BACKUP_KEY = 'rollcall_state_backup_v1';
 
 export function useAttendance() {
@@ -37,7 +51,12 @@ export function useAttendance() {
   const [error, setError] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
-  // Admin token and verified weekly codes live strictly in React memory
+  // User and admin tokens and verified weekly codes live strictly in React memory
+  const [userToken, setUserToken] = useState<string>('');
+  const [user, setUser] = useState<AppUserProfile | null>(null);
+  const [hasUsers, setHasUsers] = useState<boolean>(false);
+  const [authLoaded, setAuthLoaded] = useState<boolean>(false);
+
   const [adminToken, setAdminToken] = useState<string>('');
   const [verifiedCodes, setVerifiedCodes] = useState<Record<string, string>>({});
 
@@ -91,6 +110,34 @@ export function useAttendance() {
       }
     }
   }, []);
+
+  // Refresh front-page user auth status on mount and whenever userToken changes
+  useEffect(() => {
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (userToken) headers.Authorization = `Bearer ${userToken}`;
+
+    fetch('/api/auth/status', { headers })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Auth status failed'))))
+      .then((data: UserAuthPayload) => {
+        if (cancelled || !mountedRef.current) return;
+        setHasUsers(Boolean(data.hasUsers));
+        if (data.authenticated && data.user) {
+          setUser(data.user);
+        } else {
+          setUser(null);
+          if (userToken) setUserToken('');
+        }
+        setAuthLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled && mountedRef.current) setAuthLoaded(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userToken]);
 
   // Refresh admin status on mount and whenever token changes
   useEffect(() => {
@@ -237,6 +284,53 @@ export function useAttendance() {
     [adminToken, applyState]
   );
 
+  // Front-page user auth helpers
+  const registerUser = useCallback(
+    async (name: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, password }),
+        });
+        const data = (await res.json()) as UserAuthPayload;
+        if (!res.ok || !data.token || !data.user) {
+          return { ok: false, error: data.error || 'Could not create your account.' };
+        }
+        setUserToken(data.token);
+        setUser(data.user);
+        setHasUsers(true);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while creating account.' };
+      }
+    },
+    []
+  );
+
+  const loginUser = useCallback(
+    async (name: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, password }),
+        });
+        const data = (await res.json()) as UserAuthPayload;
+        if (!res.ok || !data.token || !data.user) {
+          return { ok: false, error: data.error || 'Incorrect name or password.' };
+        }
+        setUserToken(data.token);
+        setUser(data.user);
+        setHasUsers(true);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while signing in.' };
+      }
+    },
+    []
+  );
+
   // Admin auth helpers
   const setupAdmin = useCallback(async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
     try {
@@ -299,6 +393,23 @@ export function useAttendance() {
       setMemberDetails({});
     }
   }, [adminToken]);
+
+  const logoutUser = useCallback(async () => {
+    try {
+      if (userToken) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${userToken}` },
+        });
+      }
+    } catch {
+      // Ignore logout network failure
+    } finally {
+      setUserToken('');
+      setUser(null);
+      await logoutAdmin();
+    }
+  }, [logoutAdmin, userToken]);
 
   const changeAdminPasscode = useCallback(
     async (currentPasscode: string, newPasscode: string): Promise<{ ok: boolean; error?: string }> => {
@@ -728,6 +839,13 @@ export function useAttendance() {
     retryLoad,
     pendingKey,
     clearError,
+    // Front-page user auth state
+    user,
+    hasUsers,
+    authLoaded,
+    registerUser,
+    loginUser,
+    logoutUser,
     // Admin & verified code state
     adminConfigured,
     isAdmin,

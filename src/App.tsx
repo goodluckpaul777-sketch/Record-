@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertCircle, Lock, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, X } from 'lucide-react';
 import type { NavView } from './types/attendance';
 import { useAttendance } from './hooks/useAttendance';
 import { TopBar } from './components/TopBar';
@@ -9,7 +9,8 @@ import { ShareModal } from './components/ShareModal';
 import { SessionFormModal } from './components/SessionFormModal';
 import { SelfCheckInView } from './components/SelfCheckInView';
 import { LiveVideoView } from './components/LiveVideoView';
-import { COMPANY_LOGO_URL, COMPANY_NAME } from './lib/brand';
+import { UserAuthGate } from './components/UserAuthGate';
+import { COMPANY_NAME } from './lib/brand';
 import { getActiveSessions, getActiveStudents } from './utils/calculations';
 
 function readInitialQueryParams(): {
@@ -38,6 +39,12 @@ export default function App() {
     error,
     retryLoad,
     clearError,
+    user,
+    hasUsers,
+    authLoaded,
+    registerUser,
+    loginUser,
+    logoutUser,
     adminConfigured,
     isAdmin,
     adminLoaded,
@@ -77,10 +84,6 @@ export default function App() {
   const [selfCheckInMode, setSelfCheckInMode] = useState<boolean>(initialParams.selfCheckIn);
   const [shareOpen, setShareOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [frontPasscode, setFrontPasscode] = useState('');
-  const [frontConfirm, setFrontConfirm] = useState('');
-  const [frontAuthBusy, setFrontAuthBusy] = useState(false);
-  const [frontAuthError, setFrontAuthError] = useState<string | null>(null);
 
   const activeSession = useMemo(() => {
     if (!state || state.sessions.length === 0) return null;
@@ -108,41 +111,30 @@ export default function App() {
     window.history.replaceState({}, '', url.toString());
   }, [activeSession, activeView, selfCheckInMode]);
 
-  const handleFrontAuthSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!frontPasscode.trim() || frontAuthBusy) return;
-    setFrontAuthBusy(true);
-    setFrontAuthError(null);
-    if (!adminConfigured) {
-      if (frontPasscode.trim().length < 6) {
-        setFrontAuthError('Passcode must be at least 6 characters.');
-        setFrontAuthBusy(false);
-        return;
-      }
-      if (frontPasscode !== frontConfirm) {
-        setFrontAuthError('Passcodes do not match.');
-        setFrontAuthBusy(false);
-        return;
-      }
-      const res = await setupAdmin(frontPasscode.trim());
-      setFrontAuthBusy(false);
-      if (!res.ok) {
-        setFrontAuthError(res.error || 'Could not create admin passcode.');
-        return;
-      }
-    } else {
-      const res = await loginAdmin(frontPasscode.trim());
-      setFrontAuthBusy(false);
-      if (!res.ok) {
-        setFrontAuthError(res.error || 'Incorrect admin passcode.');
-        return;
-      }
-    }
-    setFrontPasscode('');
-    setFrontConfirm('');
-    setActiveView('admin');
-    retryLoad();
+  const handleSignOut = async () => {
+    await logoutUser();
+    setSelfCheckInMode(false);
+    setActiveView('attendance');
   };
+
+  if (!user) {
+    return (
+      <UserAuthGate
+        hasUsers={hasUsers}
+        authLoaded={authLoaded}
+        onRegister={async (name, password) => {
+          const res = await registerUser(name, password);
+          if (res.ok) retryLoad();
+          return res;
+        }}
+        onLogin={async (name, password) => {
+          const res = await loginUser(name, password);
+          if (res.ok) retryLoad();
+          return res;
+        }}
+      />
+    );
+  }
 
   if (!state) {
     return (
@@ -152,95 +144,18 @@ export default function App() {
           onNavigate={setActiveView}
           isAdmin={isAdmin}
           onOpenShare={() => setShareOpen(true)}
+          userName={user.name}
+          onSignOut={handleSignOut}
         />
         <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
-          <div className="max-w-md mx-auto">
-            <form
-              onSubmit={handleFrontAuthSubmit}
-              className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5"
-            >
-              <div className="space-y-2">
-                <img
-                  src={COMPANY_LOGO_URL}
-                  alt={COMPANY_NAME}
-                  className="h-14 w-auto object-contain mix-blend-multiply mb-1"
-                />
-                <div className="inline-flex items-center gap-2 text-teal-700 font-medium text-sm">
-                  {adminConfigured ? (
-                    <Lock className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  )}
-                  <span>{adminConfigured ? COMPANY_NAME : 'Admin Portal setup'}</span>
-                </div>
-                <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                  {adminConfigured ? 'Enter your password' : 'Create your admin passcode'}
-                </h1>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {adminConfigured
-                    ? 'Sign in with your admin passcode to view and manage training attendance.'
-                    : 'Set a passcode to protect your training codes, attendance controls, and private student records.'}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label
-                    htmlFor="front-passcode"
-                    className="block text-xs font-medium text-slate-600 mb-1"
-                  >
-                    {adminConfigured ? 'Password / admin passcode' : 'New admin passcode (min. 6 characters)'}
-                  </label>
-                  <input
-                    id="front-passcode"
-                    type="password"
-                    autoFocus
-                    value={frontPasscode}
-                    onChange={(e) => setFrontPasscode(e.target.value)}
-                    placeholder={adminConfigured ? 'Enter password' : 'Enter a secure passcode'}
-                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700 focus:border-teal-700"
-                  />
-                </div>
-                {!adminConfigured && (
-                  <div>
-                    <label
-                      htmlFor="front-passcode-confirm"
-                      className="block text-xs font-medium text-slate-600 mb-1"
-                    >
-                      Confirm passcode
-                    </label>
-                    <input
-                      id="front-passcode-confirm"
-                      type="password"
-                      value={frontConfirm}
-                      onChange={(e) => setFrontConfirm(e.target.value)}
-                      placeholder="Re-enter your passcode"
-                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700 focus:border-teal-700"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {frontAuthError && (
-                <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                  {frontAuthError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={frontAuthBusy || !frontPasscode.trim()}
-                className="w-full py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 rounded-lg transition-colors cursor-pointer"
-              >
-                {frontAuthBusy
-                  ? adminConfigured
-                    ? 'Signing in...'
-                    : 'Creating...'
-                  : adminConfigured
-                  ? 'Sign in'
-                  : 'Create passcode & open Admin Portal'}
-              </button>
-            </form>
+          <div className="space-y-4">
+            <div className="h-8 w-56 bg-slate-200 rounded-lg animate-pulse" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+            </div>
+            <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
           </div>
         </main>
       </div>
@@ -299,6 +214,8 @@ export default function App() {
         onNavigate={setActiveView}
         isAdmin={isAdmin}
         onOpenShare={() => setShareOpen(true)}
+        userName={user.name}
+        onSignOut={handleSignOut}
       />
 
       {error && (
