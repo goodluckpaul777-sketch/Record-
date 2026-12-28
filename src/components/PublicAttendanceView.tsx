@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ABSENCE_REASON_PRESETS,
+  type Announcement,
   type AttendanceState,
   type FilterStatus,
   type TrainingSession,
@@ -33,9 +34,11 @@ import {
 import type { ConnectionState } from '../hooks/useAttendance';
 import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
+import { NoticeBoard } from './NoticeBoard';
 
 interface PublicAttendanceViewProps {
   state: AttendanceState;
+  announcements: Announcement[];
   activeSession: TrainingSession;
   connection: ConnectionState;
   viewers: number;
@@ -59,6 +62,7 @@ interface PublicAttendanceViewProps {
 
 export function PublicAttendanceView({
   state,
+  announcements,
   activeSession,
   connection,
   viewers,
@@ -188,6 +192,8 @@ export function PublicAttendanceView({
 
   return (
     <div className="space-y-6">
+      <NoticeBoard announcements={announcements} />
+
       {/* Framed Opening Header with Record Secure Logo Background */}
       <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {/* Background logo spanning from Friday Training Program heading down to code entry */}

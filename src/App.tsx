@@ -34,6 +34,7 @@ export default function App() {
   const initialParams = useMemo(() => readInitialQueryParams(), []);
   const {
     state,
+    announcements,
     viewers,
     connection,
     error,
@@ -75,6 +76,9 @@ export default function App() {
     deleteSession,
     updateProgram,
     resetDemo,
+    createAnnouncement,
+    updateAnnouncement,
+    deleteAnnouncement,
   } = useAttendance();
 
   const [activeView, setActiveView] = useState<NavView>(
@@ -248,6 +252,7 @@ export default function App() {
         {activeView === 'attendance' && activeSession && (
           <PublicAttendanceView
             state={state}
+            announcements={announcements}
             activeSession={activeSession}
             connection={connection}
             viewers={viewers}
@@ -272,6 +277,7 @@ export default function App() {
         {activeView === 'admin' && (
           <AdminPortalView
             state={state}
+            announcements={announcements}
             activeSession={activeSession}
             viewers={viewers}
             connection={connection}
@@ -316,6 +322,9 @@ export default function App() {
             }}
             onUpdateProgram={updateProgram}
             onResetDemo={resetDemo}
+            onCreateAnnouncement={createAnnouncement}
+            onUpdateAnnouncement={updateAnnouncement}
+            onDeleteAnnouncement={deleteAnnouncement}
             onOpenNewSession={() => setNewSessionOpen(true)}
           />
         )}

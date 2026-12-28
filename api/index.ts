@@ -98,6 +98,24 @@ interface PublicAppUser {
   createdAt: string;
 }
 
+interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function sortAnnouncements(list: Announcement[]): Announcement[] {
+  return [...list].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const ta = new Date(a.updatedAt || a.createdAt).getTime();
+    const tb = new Date(b.updatedAt || b.createdAt).getTime();
+    return tb - ta;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Supabase persistence helpers (self-contained — zero relative imports)
 // ---------------------------------------------------------------------------
@@ -282,6 +300,99 @@ async function upsertUserToSupabase(user: AppUser): Promise<{
     return { ok: true };
   } catch (err) {
     warnSupabaseThrottled('Supabase user account write failed.', err);
+    return { ok: false };
+  }
+}
+
+async function loadAnnouncementsFromSupabase(): Promise<{
+  items: Announcement[];
+  ready: boolean;
+  missingTable: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { items: [], ready: false, missingTable: false };
+  try {
+    const { data, error } = await client
+      .from('announcements')
+      .select('id, title, body, pinned, created_at, updated_at');
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        warnSupabaseThrottled(
+          'announcements table is missing in Supabase. Run supabase/migrations/20261228_announcements.sql in Supabase SQL Editor.'
+        );
+        return { items: [], ready: false, missingTable: true };
+      }
+      warnSupabaseThrottled('Could not load announcements from Supabase.', error.message);
+      return { items: [], ready: false, missingTable: false };
+    }
+    const items: Announcement[] = (data ?? []).map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      body: String(row.body ?? ''),
+      pinned: Boolean(row.pinned),
+      createdAt: String(row.created_at || new Date().toISOString()),
+      updatedAt: String(row.updated_at || row.created_at || new Date().toISOString()),
+    }));
+    return { items: sortAnnouncements(items), ready: true, missingTable: false };
+  } catch (err) {
+    warnSupabaseThrottled('Supabase announcements read failed.', err);
+    return { items: [], ready: false, missingTable: false };
+  }
+}
+
+async function upsertAnnouncementToSupabase(item: Announcement): Promise<{
+  ok: boolean;
+  missingTable?: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false };
+  try {
+    const { error } = await client.from('announcements').upsert(
+      {
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        pinned: item.pinned,
+        created_at: item.createdAt,
+        updated_at: item.updatedAt,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        warnSupabaseThrottled(
+          'announcements table is missing in Supabase. Run supabase/migrations/20261228_announcements.sql in Supabase SQL Editor.'
+        );
+        return { ok: false, missingTable: true };
+      }
+      warnSupabaseThrottled('Could not save announcement to Supabase.', error.message);
+      return { ok: false };
+    }
+    return { ok: true };
+  } catch (err) {
+    warnSupabaseThrottled('Supabase announcement write failed.', err);
+    return { ok: false };
+  }
+}
+
+async function deleteAnnouncementFromSupabase(id: string): Promise<{
+  ok: boolean;
+  missingTable?: boolean;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false };
+  try {
+    const { error } = await client.from('announcements').delete().eq('id', id);
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        return { ok: false, missingTable: true };
+      }
+      warnSupabaseThrottled('Could not delete announcement from Supabase.', error.message);
+      return { ok: false };
+    }
+    return { ok: true };
+  } catch (err) {
+    warnSupabaseThrottled('Supabase announcement delete failed.', err);
     return { ok: false };
   }
 }
@@ -654,6 +765,7 @@ const DATA_DIR = path.resolve(__dirname, '..', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'attendance.json');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
 const USER_FILE = path.join(DATA_DIR, 'users.json');
+const ANNOUNCEMENTS_FILE = path.join(DATA_DIR, 'announcements.json');
 const ADMIN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const USER_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth'];
@@ -1054,8 +1166,24 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     return [];
   };
 
+  const loadLocalAnnouncements = (): Announcement[] => {
+    if (serverless) return [];
+    try {
+      if (fs.existsSync(ANNOUNCEMENTS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(ANNOUNCEMENTS_FILE, 'utf-8')) as Announcement[];
+        if (Array.isArray(parsed)) {
+          return sortAnnouncements(parsed.filter((a) => a && a.id && a.title));
+        }
+      }
+    } catch (err) {
+      console.warn('Could not read local announcements file.', err);
+    }
+    return [];
+  };
+
   let adminCreds: AdminCredentials | null = loadLocalAdminCreds();
   let users: AppUser[] = loadLocalUsers();
+  let announcements: Announcement[] = loadLocalAnnouncements();
   const revokedTokens = new Set<string>();
   const revokedUserTokens = new Set<string>();
   const loginAttempts = new Map<string, AttemptRecord>();
@@ -1120,6 +1248,18 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
       fs.renameSync(tmpFile, USER_FILE);
     } catch (err) {
       console.error('Failed to persist user accounts to disk:', err);
+    }
+  };
+
+  const saveAnnouncementsToDisk = (list: Announcement[]): void => {
+    if (serverless) return;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmpFile = `${ANNOUNCEMENTS_FILE}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2), 'utf-8');
+      fs.renameSync(tmpFile, ANNOUNCEMENTS_FILE);
+    } catch (err) {
+      console.error('Failed to persist announcements to disk:', err);
     }
   };
 
@@ -1289,6 +1429,23 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
         }
       }
 
+      const remoteNotices = await loadAnnouncementsFromSupabase();
+      if (remoteNotices.ready) {
+        if (remoteNotices.items.length > 0) {
+          announcements = remoteNotices.items;
+          saveAnnouncementsToDisk(announcements);
+          if (!serverless) {
+            broadcastEvent('announcements', { announcements });
+          }
+        } else if (announcements.length > 0 && !serverless) {
+          for (const localItem of announcements) {
+            await upsertAnnouncementToSupabase(localItem);
+          }
+        } else if (serverless) {
+          announcements = [];
+        }
+      }
+
       const remote = await loadStateFromSupabase();
       if (remote.state) {
         state = remote.state;
@@ -1402,6 +1559,123 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
 
   app.get('/api/state', (_req, res) => {
     res.json({ state: getPublicState(), viewers: Math.max(1, clients.size) });
+  });
+
+  app.get('/api/announcements', (_req, res) => {
+    res.json({ announcements: sortAnnouncements(announcements) });
+  });
+
+  app.post('/api/announcements', requireAdmin, async (req: Request, res: Response) => {
+    const title = sanitizeString(req.body?.title, 100);
+    const body = sanitizeString(req.body?.body, 800);
+    const pinned = Boolean(req.body?.pinned);
+
+    if (title.length < 2) {
+      res.status(400).json({ error: 'Please enter a short notice title (at least 2 characters).' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const item: Announcement = {
+      id: `ann-${crypto.randomUUID().slice(0, 12)}`,
+      title,
+      body,
+      pinned,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (isSupabaseConfigured()) {
+      const remote = await upsertAnnouncementToSupabase(item);
+      if (!remote.ok && serverless) {
+        res.status(remote.missingTable ? 503 : 500).json({
+          error: remote.missingTable
+            ? 'Notice Board table is not set up in Supabase yet. Run the announcements SQL snippet in Supabase SQL Editor.'
+            : 'Could not save notice to Supabase. Please try again.',
+        });
+        return;
+      }
+    }
+
+    announcements = sortAnnouncements([item, ...announcements]);
+    saveAnnouncementsToDisk(announcements);
+    broadcastEvent('announcements', { announcements });
+    res.status(201).json({ announcement: item, announcements });
+  });
+
+  app.patch('/api/announcements/:id', requireAdmin, async (req: Request, res: Response) => {
+    const id = sanitizeString(req.params.id, 64);
+    const idx = announcements.findIndex((a) => a.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Notice not found.' });
+      return;
+    }
+
+    const existing = announcements[idx];
+    const nextTitle =
+      req.body?.title !== undefined ? sanitizeString(req.body.title, 100) : existing.title;
+    const nextBody =
+      req.body?.body !== undefined ? sanitizeString(req.body.body, 800) : existing.body;
+    const nextPinned =
+      req.body?.pinned !== undefined ? Boolean(req.body.pinned) : existing.pinned;
+
+    if (nextTitle.length < 2) {
+      res.status(400).json({ error: 'Please enter a short notice title (at least 2 characters).' });
+      return;
+    }
+
+    const updated: Announcement = {
+      ...existing,
+      title: nextTitle,
+      body: nextBody,
+      pinned: nextPinned,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isSupabaseConfigured()) {
+      const remote = await upsertAnnouncementToSupabase(updated);
+      if (!remote.ok && serverless) {
+        res.status(remote.missingTable ? 503 : 500).json({
+          error: remote.missingTable
+            ? 'Notice Board table is not set up in Supabase yet. Run the announcements SQL snippet in Supabase SQL Editor.'
+            : 'Could not update notice in Supabase. Please try again.',
+        });
+        return;
+      }
+    }
+
+    announcements = sortAnnouncements(
+      announcements.map((a) => (a.id === id ? updated : a))
+    );
+    saveAnnouncementsToDisk(announcements);
+    broadcastEvent('announcements', { announcements });
+    res.json({ announcement: updated, announcements });
+  });
+
+  app.delete('/api/announcements/:id', requireAdmin, async (req: Request, res: Response) => {
+    const id = sanitizeString(req.params.id, 64);
+    const exists = announcements.some((a) => a.id === id);
+    if (!exists) {
+      res.status(404).json({ error: 'Notice not found.' });
+      return;
+    }
+
+    if (isSupabaseConfigured()) {
+      const remote = await deleteAnnouncementFromSupabase(id);
+      if (!remote.ok && serverless) {
+        res.status(remote.missingTable ? 503 : 500).json({
+          error: remote.missingTable
+            ? 'Notice Board table is not set up in Supabase yet. Run the announcements SQL snippet in Supabase SQL Editor.'
+            : 'Could not delete notice from Supabase. Please try again.',
+        });
+        return;
+      }
+    }
+
+    announcements = announcements.filter((a) => a.id !== id);
+    saveAnnouncementsToDisk(announcements);
+    broadcastEvent('announcements', { announcements });
+    res.json({ ok: true, announcements });
   });
 
   app.get('/api/events', (req: Request, res: Response) => {

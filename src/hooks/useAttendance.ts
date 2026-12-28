@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  Announcement,
   AttendanceState,
   AttendanceStatus,
   MemberPrivateDetails,
@@ -10,6 +11,7 @@ export type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 
 interface ApiPayload {
   state?: AttendanceState;
+  announcements?: Announcement[];
   session?: TrainingSession;
   codes?: Record<string, string>;
   memberDetails?: Record<string, MemberPrivateDetails>;
@@ -46,6 +48,7 @@ const BACKUP_KEY = 'rollcall_state_backup_v1';
 
 export function useAttendance() {
   const [state, setState] = useState<AttendanceState | null>(null);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [viewers, setViewers] = useState<number>(1);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +111,18 @@ export function useAttendance() {
       } catch {
         // No cached copy available
       }
+    }
+  }, []);
+
+  const fetchAnnouncements = useCallback(async () => {
+    try {
+      const res = await fetch('/api/announcements');
+      if (!res.ok) return;
+      const data = (await res.json()) as { announcements?: Announcement[] };
+      if (!mountedRef.current || !Array.isArray(data.announcements)) return;
+      setAnnouncements(data.announcements);
+    } catch {
+      // Ignore network failure on initial notice load
     }
   }, []);
 
@@ -211,6 +226,16 @@ export function useAttendance() {
         }
       });
 
+      source.addEventListener('announcements', (event: MessageEvent) => {
+        if (!mountedRef.current) return;
+        try {
+          const payload = JSON.parse(event.data) as { announcements?: Announcement[] };
+          if (Array.isArray(payload.announcements)) setAnnouncements(payload.announcements);
+        } catch {
+          // Ignore malformed event frame
+        }
+      });
+
       source.onerror = () => {
         if (!mountedRef.current) return;
         setConnection('reconnecting');
@@ -220,16 +245,18 @@ export function useAttendance() {
     connect();
 
     void fetchInitialState();
+    void fetchAnnouncements();
 
     return () => {
       mountedRef.current = false;
       source?.close();
     };
-  }, [applyState, fetchInitialState]);
+  }, [applyState, fetchAnnouncements, fetchInitialState]);
 
   const retryLoad = useCallback(() => {
     void fetchInitialState();
-  }, [fetchInitialState]);
+    void fetchAnnouncements();
+  }, [fetchAnnouncements, fetchInitialState]);
 
   const mutate = useCallback(
     async (
@@ -265,6 +292,9 @@ export function useAttendance() {
         }
         if (data.state && mountedRef.current) {
           applyState(data.state);
+        }
+        if (Array.isArray(data.announcements) && mountedRef.current) {
+          setAnnouncements(data.announcements);
         }
         if (data.codes && mountedRef.current) {
           setAdminCodes(data.codes);
@@ -829,10 +859,50 @@ export function useAttendance() {
     return Boolean(result);
   }, [mutate]);
 
+  const createAnnouncement = useCallback(
+    async (payload: { title: string; body: string; pinned: boolean }) => {
+      const result = await mutate(
+        '/api/announcements',
+        { method: 'POST', body: JSON.stringify(payload) },
+        'create-announcement',
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
+  const updateAnnouncement = useCallback(
+    async (id: string, payload: { title?: string; body?: string; pinned?: boolean }) => {
+      const result = await mutate(
+        `/api/announcements/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(payload) },
+        `update-announcement:${id}`,
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
+  const deleteAnnouncement = useCallback(
+    async (id: string) => {
+      const result = await mutate(
+        `/api/announcements/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        `delete-announcement:${id}`,
+        true
+      );
+      return Boolean(result);
+    },
+    [mutate]
+  );
+
   const clearError = useCallback(() => setError(null), []);
 
   return {
     state,
+    announcements,
     viewers,
     connection,
     error,
@@ -879,5 +949,8 @@ export function useAttendance() {
     deleteSession,
     updateProgram,
     resetDemo,
+    createAnnouncement,
+    updateAnnouncement,
+    deleteAnnouncement,
   };
 }

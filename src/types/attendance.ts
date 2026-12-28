@@ -4,6 +4,7 @@ export type NavView = 'attendance' | 'video' | 'admin';
 
 export type AdminTab =
   | 'overview'
+  | 'notices'
   | 'meet'
   | 'rollcall'
   | 'absentees'
@@ -83,6 +84,15 @@ export interface AttendanceState {
   cohort: string;
   students: Student[];
   sessions: TrainingSession[];
+  updatedAt: string;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  pinned: boolean;
+  createdAt: string;
   updatedAt: string;
 }
 

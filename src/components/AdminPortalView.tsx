@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminTab,
+  Announcement,
   AttendanceState,
   AttendanceStatus,
   MemberPrivateDetails,
@@ -51,10 +52,12 @@ import { SessionsView } from './SessionsView';
 import { GoogleMeetCard } from './GoogleMeetCard';
 import { SwipeableRow } from './SwipeableRow';
 import { MemberProfileDrawer } from './MemberProfileDrawer';
+import { AdminNoticesView } from './AdminNoticesView';
 import { COMPANY_LOGO_URL, COMPANY_NAME } from '../lib/brand';
 
 interface AdminPortalViewProps {
   state: AttendanceState;
+  announcements: Announcement[];
   activeSession: TrainingSession | null;
   viewers: number;
   connection: ConnectionState;
@@ -136,11 +139,22 @@ interface AdminPortalViewProps {
   onDeleteSession: (sessionId: string) => Promise<boolean>;
   onUpdateProgram: (payload: { programName: string; cohort: string }) => Promise<boolean>;
   onResetDemo: () => Promise<boolean>;
+  onCreateAnnouncement: (payload: {
+    title: string;
+    body: string;
+    pinned: boolean;
+  }) => Promise<boolean>;
+  onUpdateAnnouncement: (
+    id: string,
+    payload: { title?: string; body?: string; pinned?: boolean }
+  ) => Promise<boolean>;
+  onDeleteAnnouncement: (id: string) => Promise<boolean>;
   onOpenNewSession: () => void;
 }
 
 const ADMIN_TABS: { id: AdminTab; label: string }[] = [
   { id: 'overview', label: 'Codes & Settings' },
+  { id: 'notices', label: 'Notices' },
   { id: 'meet', label: 'Google Meet' },
   { id: 'rollcall', label: 'Mark Attendance' },
   { id: 'absentees', label: 'Absentees' },
@@ -156,6 +170,7 @@ function currentMonthInputValue(): string {
 
 export function AdminPortalView({
   state,
+  announcements,
   activeSession,
   viewers,
   connection,
@@ -192,6 +207,9 @@ export function AdminPortalView({
   onDeleteSession,
   onUpdateProgram,
   onResetDemo,
+  onCreateAnnouncement,
+  onUpdateAnnouncement,
+  onDeleteAnnouncement,
   onOpenNewSession,
 }: AdminPortalViewProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -602,6 +620,11 @@ export function AdminPortalView({
                 }`}
               >
                 <span>{t.label}</span>
+                {t.id === 'notices' && announcements.length > 0 && (
+                  <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-teal-100 text-teal-800 rounded tabular-nums">
+                    {announcements.length}
+                  </span>
+                )}
                 {t.id === 'archive' && archiveCount > 0 && (
                   <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-amber-100 text-amber-800 rounded tabular-nums">
                     {archiveCount}
@@ -919,6 +942,16 @@ export function AdminPortalView({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Tab: Notice Board / Announcements */}
+      {tab === 'notices' && (
+        <AdminNoticesView
+          announcements={announcements}
+          onCreate={onCreateAnnouncement}
+          onUpdate={onUpdateAnnouncement}
+          onDelete={onDeleteAnnouncement}
+        />
       )}
 
       {/* Tab 2: Google Meet link manager */}
