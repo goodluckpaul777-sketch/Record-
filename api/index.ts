@@ -1536,7 +1536,7 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
 
   if (serverless) {
     app.use('/api', async (req, _res, next) => {
-      if (req.path === '/health') {
+      if (req.path === '/health' || req.path === '/keepalive') {
         next();
         return;
       }
@@ -1549,12 +1549,83 @@ export function createAttendanceApp(options: CreateAttendanceAppOptions = {}) {
     });
   }
 
+  let lastKeepAliveResult: {
+    atMs: number;
+    dbReachable: boolean;
+    checkedAt: string;
+  } | null = null;
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       viewers: clients.size,
       storage: isSupabaseConfigured() ? 'supabase' : 'local',
     });
+  });
+
+  app.get('/api/keepalive', async (_req, res) => {
+    const client = getSupabaseClient();
+    const nowMs = Date.now();
+    const checkedAt = new Date(nowMs).toISOString();
+
+    if (!client) {
+      res.json({
+        ok: true,
+        storage: 'local',
+        dbReachable: false,
+        checkedAt,
+      });
+      return;
+    }
+
+    if (lastKeepAliveResult && nowMs - lastKeepAliveResult.atMs < 30_000) {
+      res.json({
+        ok: true,
+        storage: 'supabase',
+        dbReachable: lastKeepAliveResult.dbReachable,
+        checkedAt: lastKeepAliveResult.checkedAt,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const { error } = await client
+        .from('app_settings')
+        .select('id')
+        .eq('id', 'main')
+        .maybeSingle();
+
+      const dbReachable = !error;
+      lastKeepAliveResult = { atMs: nowMs, dbReachable, checkedAt };
+
+      if (error) {
+        warnSupabaseThrottled('Supabase keep-alive query failed.', error.message);
+        res.status(503).json({
+          ok: false,
+          storage: 'supabase',
+          dbReachable: false,
+          checkedAt,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        storage: 'supabase',
+        dbReachable: true,
+        checkedAt,
+      });
+    } catch (err) {
+      warnSupabaseThrottled('Supabase keep-alive request threw an error.', err);
+      lastKeepAliveResult = { atMs: nowMs, dbReachable: false, checkedAt };
+      res.status(503).json({
+        ok: false,
+        storage: 'supabase',
+        dbReachable: false,
+        checkedAt,
+      });
+    }
   });
 
   app.get('/api/state', (_req, res) => {

@@ -11,5 +11,11 @@
       "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/keepalive",
+      "schedule": "0 9 * * *"
+    }
   ]
 }
