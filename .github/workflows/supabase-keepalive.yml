@@ -12,7 +12,7 @@ jobs:
     steps:
       - name: Ping Record Secure keep-alive endpoint
         env:
-          TARGET_URL: ${{ vars.KEEPALIVE_URL || 'https://record-dun.vercel.app/api/keepalive' }}
+          TARGET_URL: ${{ vars.KEEPALIVE_URL || 'https://record-secure.vercel.app/api/keepalive' }}
         run: |
           echo "Pinging $TARGET_URL"
           curl --fail --silent --show-error --max-time 20 "$TARGET_URL"
